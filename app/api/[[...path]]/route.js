@@ -666,3 +666,29 @@ export async function POST(request) {
     return json({ error: String(e.message || e) }, 500);
   }
 }
+
+export async function DELETE(request) {
+  const { pathname } = new URL(request.url);
+  const p = pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
+  const user = await getSessionUser();
+  try {
+    if (p[0] === 'users' && p[1] && !p[2]) {
+      const err = requireAdmin(user); if (err) return err;
+      const db = await getDb();
+      if (p[1] === user.id) return json({ error: "you can't delete your own account while logged in as them" }, 400);
+      const target = await db.collection('users').findOne({ id: p[1] });
+      if (!target) return json({ error: 'user not found' }, 404);
+      if (target.role === 'admin') {
+        const adminCount = await db.collection('users').countDocuments({ role: 'admin' });
+        if (adminCount <= 1) return json({ error: 'cannot delete the last remaining admin' }, 400);
+      }
+      await db.collection('users').deleteOne({ id: p[1] });
+      return json({ ok: true });
+    }
+
+    return json({ error: 'not found', path: p }, 404);
+  } catch (e) {
+    console.error('DELETE error', e);
+    return json({ error: String(e.message || e) }, 500);
+  }
+}
