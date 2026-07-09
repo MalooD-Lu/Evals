@@ -14,6 +14,11 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 300; // large zip uploads + Claude labeling can take time
 export const config = { api: { bodyParser: { sizeLimit: '50mb' } } }; // Note: honored by Pages Router. For App Router large uploads, use client-direct Blob upload — see DEPLOYMENT.md
 
+// TEMP FLAG: AI review pass is hidden in the UI for now, so evaluations shouldn't
+// be blocked waiting on it. Flip to true when the AI review tab comes back.
+// (Frontend has a matching flag in app/page.js — AI_REVIEW_ENABLED)
+const AI_REVIEW_ENABLED = false;
+
 function json(data, status = 200) {
   return NextResponse.json(data, { status });
 }
@@ -527,7 +532,7 @@ export async function POST(request) {
       if (!job || (user.role !== 'admin' && job.evaluator_id !== user.id)) return json({ error: 'forbidden' }, 403);
       let ev = await db.collection('evaluations').findOne({ call_id, job_id, evaluator_id: job.evaluator_id });
       if (!ev) {
-        ev = { id: uuidv4(), call_id, job_id, evaluator_id: job.evaluator_id, status: 'in_progress', ai_review_complete: false, human_metrics_complete: false, failure_events_complete: false, started_at: new Date(), locked_at: null };
+        ev = { id: uuidv4(), call_id, job_id, evaluator_id: job.evaluator_id, status: 'in_progress', ai_review_complete: !AI_REVIEW_ENABLED, human_metrics_complete: false, failure_events_complete: false, started_at: new Date(), locked_at: null };
         await db.collection('evaluations').insertOne(ev);
       }
       return json({ evaluation: { ...ev, _id: undefined } });
@@ -620,7 +625,7 @@ export async function POST(request) {
       const ev = await db.collection('evaluations').findOne({ id: p[1] });
       if (!ev) return json({ error: 'not found' }, 404);
       if (user.role !== 'admin' && ev.evaluator_id !== user.id) return json({ error: 'forbidden' }, 403);
-      if (!ev.ai_review_complete || !ev.human_metrics_complete || !ev.failure_events_complete) return json({ error: 'not all passes complete' }, 400);
+      if ((AI_REVIEW_ENABLED && !ev.ai_review_complete) || !ev.human_metrics_complete || !ev.failure_events_complete) return json({ error: 'not all passes complete' }, 400);
       const timeSpent = ev.started_at ? Math.round((Date.now() - new Date(ev.started_at).getTime()) / 1000) : 0;
       await db.collection('evaluations').updateOne({ id: ev.id }, { $set: { status: 'locked', locked_at: new Date(), time_spent_sec: timeSpent } });
       return json({ ok: true });
