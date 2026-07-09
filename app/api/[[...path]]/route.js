@@ -365,8 +365,13 @@ export async function POST(request) {
         u = { id: uuidv4(), email: email.toLowerCase(), name: name || email.split('@')[0], role: 'admin', status: 'active', password_hash: hashPassword(password), created_at: new Date() };
         await db.collection('users').insertOne(u);
       } else {
-        if (!u.password_hash) return json({ error: 'no password set for this account — ask your admin to set one' }, 401);
-        if (!verifyPassword(password, u.password_hash)) return json({ error: 'incorrect password' }, 401);
+        if (!u.password_hash) {
+          // Legacy account created before password support existed — claim it
+          // with whatever password is entered now, instead of locking it out.
+          await db.collection('users').updateOne({ id: u.id }, { $set: { password_hash: hashPassword(password) } });
+        } else if (!verifyPassword(password, u.password_hash)) {
+          return json({ error: 'incorrect password' }, 401);
+        }
       }
       const c = await cookies();
       c.set('vep_uid', u.id, { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 30, secure: process.env.NODE_ENV === 'production' });
