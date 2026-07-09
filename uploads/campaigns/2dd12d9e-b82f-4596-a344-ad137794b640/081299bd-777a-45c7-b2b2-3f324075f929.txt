@@ -1,0 +1,5 @@
+@2026-06-30 18:15:33 assistant: Welcome to Nclude! / नमस्ते और Nclude में आपका स्वागत है! Please tell us your preferred language — आप किस भाषा में बात करना चाहेंगे?
+@2026-06-30 18:15:37 user: हिंदी में
+@2026-06-30 18:16:06 assistant: नमस्ते। मैं Nclude हूँ, एक AI assistant। यह call record की जा सकती है ताकि हम अपनी AI services बेहतर बना सकें। आपकी जानकारी हमारी privacy practices के अनुसार संभाली जाती है।
+
+Nclude में आपका स्वागत है। मैं accessibility guidance, government schemes, jobs, career support और news access में आपकी मदद कर सकती हूँ। बताइए, आज मैं आपके लिए क्या जानकारी ढूँढूँ?

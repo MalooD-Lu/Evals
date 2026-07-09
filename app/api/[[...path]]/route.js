@@ -1,0 +1,649 @@
+import { NextResponse } from 'next/server';
+import { getDb } from '@/lib/mongodb';
+import { callClaude } from '@/lib/claude';
+import { uploadBuffer, fetchText } from '@/lib/blob';
+import { list } from '@vercel/blob';
+import { neon } from '@neondatabase/serverless';
+import { AI_METRICS, HUMAN_METRICS, INDUSTRY_METRICS, buildLabelingPrompt } from '@/lib/metrics';
+import { v4 as uuidv4 } from 'uuid';
+import { cookies } from 'next/headers';
+import unzipper from 'adm-zip';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 300; // large zip uploads + Claude labeling can take time
+export const config = { api: { bodyParser: { sizeLimit: '50mb' } } }; // Note: honored by Pages Router. For App Router large uploads, use client-direct Blob upload — see DEPLOYMENT.md
+
+function json(data, status = 200) {
+  return NextResponse.json(data, { status });
+}
+
+async function getSessionUser() {
+  const c = await cookies();
+  const uid = c.get('vep_uid')?.value;
+  if (!uid) return null;
+  const db = await getDb();
+  const u = await db.collection('users').findOne({ id: uid });
+  if (!u) return null;
+  return { id: u.id, email: u.email, name: u.name, role: u.role, status: u.status };
+}
+function requireAuth(user) { if (!user) return json({ error: 'unauthorized' }, 401); return null; }
+function requireAdmin(user) {
+  if (!user) return json({ error: 'unauthorized' }, 401);
+  if (user.role !== 'admin') return json({ error: 'forbidden' }, 403);
+  return null;
+}
+
+async function runAILabeling(callId) {
+  const db = await getDb();
+  try {
+    const call = await db.collection('calls').findOne({ id: callId });
+    if (!call) return;
+    const campaign = await db.collection('campaigns').findOne({ id: call.campaign_id });
+    if (!campaign) return;
+    if (!call.transcript_url) {
+      await db.collection('calls').updateOne({ id: callId }, { $set: { upload_status: 'error', error: 'no transcript_url' } });
+      return;
+    }
+    const transcript = await fetchText(call.transcript_url).catch(() => '');
+    if (!transcript) {
+      await db.collection('calls').updateOne({ id: callId }, { $set: { upload_status: 'error', error: 'transcript fetch failed' } });
+      return;
+    }
+    const prompt = buildLabelingPrompt(campaign.agent_prompt || '', transcript);
+    const { json: labels, text } = await callClaude({
+      system: 'You are evaluating a voice agent call transcript against a set of metrics. Return ONLY a JSON object with no preamble.',
+      user: prompt,
+      maxTokens: 3000,
+    });
+    if (!labels) {
+      await db.collection('calls').updateOne({ id: callId }, { $set: { upload_status: 'error', error: 'label parse fail', raw: (text || '').slice(0, 500) } });
+      return;
+    }
+    const now = new Date();
+    const ailabels = AI_METRICS.map(m => ({
+      id: uuidv4(),
+      call_id: callId,
+      metric_name: m.key,
+      ai_value: labels[m.key]?.value ?? null,
+      ai_rationale: labels[m.key]?.rationale ?? '',
+      evaluator_verdict: null,
+      reviewed_by: null,
+      reviewed_at: null,
+      created_at: now,
+    }));
+    await db.collection('ailabels').insertMany(ailabels);
+    await db.collection('calls').updateOne({ id: callId }, { $set: { upload_status: 'ready', labeled_at: now } });
+  } catch (e) {
+    console.error('AI labeling error for', callId, e);
+    await db.collection('calls').updateOne({ id: callId }, { $set: { upload_status: 'error', error: String(e).slice(0, 500) } });
+  }
+}
+
+async function generateJTBD(agentPrompt) {
+  try {
+    const { text } = await callClaude({
+      system: 'You summarize agent system prompts into a 1-2 sentence JTBD (Job-To-Be-Done) description. Return only the summary text.',
+      user: `Agent system prompt:\n"""\n${agentPrompt}\n"""\n\nWrite a 1-2 sentence JTBD summary describing what this agent does.`,
+      maxTokens: 200,
+      jsonMode: false,
+    });
+    return (text || '').trim().replace(/^"|"$/g, '');
+  } catch (e) { return ''; }
+}
+
+export async function GET(request) {
+  const { pathname } = new URL(request.url);
+  const p = pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
+  const user = await getSessionUser();
+  try {
+    if (p[0] === 'auth' && p[1] === 'me') return json({ user });
+
+    if (p[0] === 'health') {
+      const { searchParams } = new URL(request.url);
+      const deep = searchParams.get('deep') === '1';
+      const checks = { postgres: {}, blob: {}, anthropic: {}, cron: {} };
+
+      // Postgres
+      try {
+        const connStr = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+        if (!connStr) throw new Error('DATABASE_URL not set');
+        const sqlp = neon(connStr);
+        const rows = await sqlp`SELECT 1 AS ok`;
+        checks.postgres = { ok: rows[0]?.ok === 1, provider: 'Neon', configured: true };
+      } catch (e) {
+        checks.postgres = { ok: false, configured: !!(process.env.DATABASE_URL || process.env.POSTGRES_URL), error: String(e.message || e).slice(0, 200) };
+      }
+
+      // Vercel Blob
+      try {
+        if (!process.env.BLOB_READ_WRITE_TOKEN) throw new Error('BLOB_READ_WRITE_TOKEN not set');
+        const l = await list({ limit: 1 });
+        checks.blob = { ok: true, provider: 'Vercel Blob', configured: true, sample_blobs: l.blobs.length };
+      } catch (e) {
+        checks.blob = { ok: false, provider: 'Vercel Blob', configured: !!process.env.BLOB_READ_WRITE_TOKEN, error: String(e.message || e).slice(0, 200) };
+      }
+
+      // Anthropic
+      if (!process.env.ANTHROPIC_API_KEY) {
+        checks.anthropic = { ok: false, configured: false, error: 'ANTHROPIC_API_KEY not set' };
+      } else if (deep) {
+        try {
+          const r = await callClaude({ user: 'Reply with the single word: OK', maxTokens: 10, jsonMode: false });
+          checks.anthropic = { ok: /ok/i.test(r.text), configured: true, model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5', sample: r.text?.slice(0, 40) };
+        } catch (e) {
+          checks.anthropic = { ok: false, configured: true, error: String(e.message || e).slice(0, 200) };
+        }
+      } else {
+        checks.anthropic = { ok: true, configured: true, model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5', note: 'key present (pass ?deep=1 to test call)' };
+      }
+
+      // Cron secret
+      checks.cron = { ok: !!process.env.CRON_SECRET, configured: !!process.env.CRON_SECRET, endpoint: '/api/cron/label', schedule: '* * * * *' };
+
+      const allOk = Object.values(checks).every(c => c.ok);
+      return json({ ok: allOk, status: allOk ? 'healthy' : 'degraded', checks, deep }, allOk ? 200 : 503);
+    }
+
+    if (p[0] === 'users' && !p[1]) {
+      const err = requireAdmin(user); if (err) return err;
+      const db = await getDb();
+      const users = await db.collection('users').find({}).sort({ created_at: -1 }).toArray();
+      return json({ users: users.map(u => ({ id: u.id, email: u.email, name: u.name, role: u.role, status: u.status })) });
+    }
+    if (p[0] === 'evaluators') {
+      const err = requireAdmin(user); if (err) return err;
+      const db = await getDb();
+      const evs = await db.collection('users').find({ role: 'evaluator' }).toArray();
+      const results = [];
+      for (const e of evs) {
+        const ai = await db.collection('ailabels').find({ reviewed_by: e.id, qa_verdict: { $ne: null } }).toArray();
+        const humans = await db.collection('humananswers').find({ evaluator_id: e.id, review_verdict: { $ne: null } }).toArray();
+        const items = [...ai.map(a => a.qa_verdict), ...humans.map(h => h.review_verdict)].filter(Boolean);
+        const correct = items.filter(v => v === 'correct').length;
+        const evalsCount = await db.collection('evaluations').countDocuments({ evaluator_id: e.id, status: 'locked' });
+        results.push({ id: e.id, name: e.name, email: e.email, status: e.status, calls_evaluated: evalsCount, accuracy: items.length ? Math.round((correct / items.length) * 100) : null, qa_count: items.length });
+      }
+      return json({ evaluators: results });
+    }
+    if (p[0] === 'campaigns' && !p[1]) {
+      const err = requireAdmin(user); if (err) return err;
+      const db = await getDb();
+      const campaigns = await db.collection('campaigns').find({}).sort({ created_at: -1 }).toArray();
+      const result = [];
+      for (const c of campaigns) {
+        const total = await db.collection('calls').countDocuments({ campaign_id: c.id });
+        const ready = await db.collection('calls').countDocuments({ campaign_id: c.id, upload_status: 'ready' });
+        const processing = await db.collection('calls').countDocuments({ campaign_id: c.id, upload_status: 'pending' });
+        const callIds = (await db.collection('calls').find({ campaign_id: c.id }, { projection: { id: 1 } }).toArray()).map(x => x.id);
+        const evaluated = callIds.length ? await db.collection('evaluations').countDocuments({ status: 'locked', call_id: { $in: callIds } }) : 0;
+        result.push({ ...c, _id: undefined, total_calls: total, ready_calls: ready, processing_calls: processing, evaluated_calls: evaluated });
+      }
+      return json({ campaigns: result });
+    }
+    if (p[0] === 'campaigns' && p[1] && !p[2]) {
+      const err = requireAdmin(user); if (err) return err;
+      const db = await getDb();
+      const c = await db.collection('campaigns').findOne({ id: p[1] });
+      if (!c) return json({ error: 'not found' }, 404);
+      const calls = await db.collection('calls').find({ campaign_id: c.id }).sort({ created_at: 1 }).toArray();
+      const enriched = [];
+      for (const call of calls) {
+        const jc = await db.collection('jobcalls').findOne({ call_id: call.id });
+        let evaluator = null;
+        if (jc) {
+          const job = await db.collection('jobs').findOne({ id: jc.job_id });
+          if (job) {
+            const ev = await db.collection('users').findOne({ id: job.evaluator_id });
+            evaluator = ev ? { id: ev.id, name: ev.name, email: ev.email } : null;
+          }
+        }
+        const evaluation = await db.collection('evaluations').findOne({ call_id: call.id });
+        enriched.push({ ...call, _id: undefined, transcript_path: undefined, audio_path: undefined, assigned_to: evaluator, evaluation_status: evaluation?.status || null, evaluation_id: evaluation?.id || null });
+      }
+      return json({ campaign: { ...c, _id: undefined }, calls: enriched });
+    }
+    if (p[0] === 'campaigns' && p[1] && p[2] === 'insights') {
+      const err = requireAdmin(user); if (err) return err;
+      const db = await getDb();
+      const calls = await db.collection('calls').find({ campaign_id: p[1] }).toArray();
+      const callIds = calls.map(c => c.id);
+      const ailabels = callIds.length ? await db.collection('ailabels').find({ call_id: { $in: callIds } }).toArray() : [];
+      const humans = callIds.length ? await db.collection('humananswers').find({ call_id: { $in: callIds } }).toArray() : [];
+      const fails = callIds.length ? await db.collection('failureevents').find({ call_id: { $in: callIds } }).toArray() : [];
+      const aiDist = {};
+      for (const m of AI_METRICS) {
+        const items = ailabels.filter(l => l.metric_name === m.key);
+        if (m.type === 'boolean') {
+          aiDist[m.key] = { label: m.label, pass: items.filter(i => i.ai_value === true).length, fail: items.filter(i => i.ai_value === false).length, total: items.length };
+        } else {
+          const buckets = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+          items.forEach(i => { const v = Math.round(Number(i.ai_value)); if (v >= 1 && v <= 5) buckets[v] += 1; });
+          aiDist[m.key] = { label: m.label, buckets, total: items.length };
+        }
+      }
+      const humanDist = {};
+      for (const m of [...HUMAN_METRICS, ...INDUSTRY_METRICS]) {
+        const items = humans.filter(h => h.metric_name === m.key);
+        if (m.type === 'passfail') {
+          humanDist[m.key] = { label: m.label, pass: items.filter(i => i.value === 'pass').length, fail: items.filter(i => i.value === 'fail').length, total: items.length };
+        } else {
+          const buckets = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+          items.forEach(i => { const v = Number(i.value); if (v >= 1 && v <= 5) buckets[v] += 1; });
+          humanDist[m.key] = { label: m.label, buckets, total: items.length };
+        }
+      }
+      const failuresByType = {};
+      fails.forEach(f => { failuresByType[f.root_failure_type] = (failuresByType[f.root_failure_type] || 0) + 1; });
+      return json({ ai: aiDist, human: humanDist, failures_by_type: failuresByType, total_failures: fails.length, total_calls: calls.length });
+    }
+
+    if (p[0] === 'jobs' && !p[1]) {
+      const err = requireAuth(user); if (err) return err;
+      const db = await getDb();
+      const query = user.role === 'admin' ? {} : { evaluator_id: user.id };
+      const jobs = await db.collection('jobs').find(query).sort({ created_at: -1 }).toArray();
+      const enriched = [];
+      for (const j of jobs) {
+        const jcs = await db.collection('jobcalls').find({ job_id: j.id }).toArray();
+        const callIds = jcs.map(x => x.call_id);
+        const total = callIds.length;
+        const locked = callIds.length ? await db.collection('evaluations').countDocuments({ call_id: { $in: callIds }, evaluator_id: j.evaluator_id, status: 'locked' }) : 0;
+        const inProg = callIds.length ? await db.collection('evaluations').countDocuments({ call_id: { $in: callIds }, evaluator_id: j.evaluator_id, status: 'in_progress' }) : 0;
+        const campaign = await db.collection('campaigns').findOne({ id: j.campaign_id });
+        const ev = await db.collection('users').findOne({ id: j.evaluator_id });
+        enriched.push({ ...j, _id: undefined, total_calls: total, locked_calls: locked, in_progress: inProg, campaign_name: campaign?.name, evaluator_name: ev?.name || ev?.email });
+      }
+      return json({ jobs: enriched });
+    }
+    if (p[0] === 'jobs' && p[1] && !p[2]) {
+      const err = requireAuth(user); if (err) return err;
+      const db = await getDb();
+      const job = await db.collection('jobs').findOne({ id: p[1] });
+      if (!job) return json({ error: 'not found' }, 404);
+      if (user.role !== 'admin' && job.evaluator_id !== user.id) return json({ error: 'forbidden' }, 403);
+      const jcs = await db.collection('jobcalls').find({ job_id: job.id }).toArray();
+      const callIds = jcs.map(x => x.call_id);
+      const calls = await db.collection('calls').find({ id: { $in: callIds } }).toArray();
+      const enriched = [];
+      for (const c of calls) {
+        const evaluation = await db.collection('evaluations').findOne({ call_id: c.id, evaluator_id: job.evaluator_id });
+        enriched.push({ ...c, _id: undefined, transcript_path: undefined, audio_path: undefined, evaluation_status: evaluation?.status || null, evaluation_id: evaluation?.id || null });
+      }
+      const campaign = await db.collection('campaigns').findOne({ id: job.campaign_id });
+      return json({ job: { ...job, _id: undefined }, calls: enriched, campaign: campaign ? { ...campaign, _id: undefined } : null });
+    }
+
+    if (p[0] === 'calls' && p[1] && p[2] === 'audio') {
+      const err = requireAuth(user); if (err) return err;
+      const db = await getDb();
+      const call = await db.collection('calls').findOne({ id: p[1] });
+      if (!call || !call.audio_url) return json({ error: 'not found' }, 404);
+      return NextResponse.redirect(call.audio_url, 302);
+    }
+    if (p[0] === 'calls' && p[1] && !p[2]) {
+      const err = requireAuth(user); if (err) return err;
+      const db = await getDb();
+      const call = await db.collection('calls').findOne({ id: p[1] });
+      if (!call) return json({ error: 'not found' }, 404);
+      const campaign = await db.collection('campaigns').findOne({ id: call.campaign_id });
+      const ailabels = await db.collection('ailabels').find({ call_id: call.id }).toArray();
+      const transcript = call.transcript_url ? await fetchText(call.transcript_url).catch(() => '') : '';
+      return json({
+        call: { ...call, _id: undefined },
+        campaign: campaign ? { ...campaign, _id: undefined } : null,
+        ailabels: ailabels.map(a => ({ ...a, _id: undefined })),
+        transcript,
+      });
+    }
+
+    // Vercel Cron endpoint — hit by Vercel on schedule (see vercel.json)
+    // Also invocable manually via Authorization: Bearer CRON_SECRET
+    if (p[0] === 'cron' && p[1] === 'label') {
+      const authHeader = request.headers.get('authorization') || '';
+      if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+        return json({ error: 'unauthorized' }, 401);
+      }
+      const db = await getDb();
+      // Take a small batch to stay within function timeout budget
+      const batchSize = Number(process.env.LABEL_BATCH_SIZE || 3);
+      const pending = await db.collection('calls').find({ upload_status: 'pending' }).limit(batchSize).toArray();
+      const results = [];
+      for (const c of pending) {
+        try { await runAILabeling(c.id); results.push({ id: c.id, ok: true }); }
+        catch (e) { results.push({ id: c.id, ok: false, error: String(e).slice(0, 200) }); }
+      }
+      return json({ processed: results.length, results });
+    }
+
+    if (p[0] === 'evaluations' && p[1] && !p[2]) {
+      const err = requireAuth(user); if (err) return err;
+      const db = await getDb();
+      const ev = await db.collection('evaluations').findOne({ id: p[1] });
+      if (!ev) return json({ error: 'not found' }, 404);
+      if (user.role !== 'admin' && ev.evaluator_id !== user.id) return json({ error: 'forbidden' }, 403);
+      const humans = await db.collection('humananswers').find({ evaluation_id: ev.id }).toArray();
+      const fails = await db.collection('failureevents').find({ evaluation_id: ev.id }).toArray();
+      const ailabels = await db.collection('ailabels').find({ call_id: ev.call_id }).toArray();
+      return json({
+        evaluation: { ...ev, _id: undefined },
+        human_answers: humans.map(h => ({ ...h, _id: undefined })),
+        failure_events: fails.map(f => ({ ...f, _id: undefined })),
+        ailabels: ailabels.map(a => ({ ...a, _id: undefined })),
+      });
+    }
+
+    return json({ error: 'not found', path: p }, 404);
+  } catch (e) {
+    console.error('GET error', e);
+    return json({ error: String(e.message || e) }, 500);
+  }
+}
+
+export async function POST(request) {
+  const { pathname } = new URL(request.url);
+  const p = pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
+  const user = await getSessionUser();
+  try {
+    if (p[0] === 'auth' && p[1] === 'login') {
+      const body = await request.json();
+      const { email, name, role } = body;
+      if (!email) return json({ error: 'email required' }, 400);
+      const db = await getDb();
+      let u = await db.collection('users').findOne({ email: email.toLowerCase() });
+      if (!u) {
+        const count = await db.collection('users').countDocuments();
+        const finalRole = count === 0 ? 'admin' : (role || 'evaluator');
+        u = { id: uuidv4(), email: email.toLowerCase(), name: name || email.split('@')[0], role: finalRole, status: 'active', created_at: new Date() };
+        await db.collection('users').insertOne(u);
+      }
+      const c = await cookies();
+      c.set('vep_uid', u.id, { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 30, secure: process.env.NODE_ENV === 'production' });
+      return json({ user: { id: u.id, email: u.email, name: u.name, role: u.role } });
+    }
+    if (p[0] === 'auth' && p[1] === 'logout') {
+      const c = await cookies();
+      c.delete('vep_uid');
+      return json({ ok: true });
+    }
+    if (p[0] === 'auth' && p[1] === 'switch') {
+      const body = await request.json();
+      const db = await getDb();
+      const target = await db.collection('users').findOne({ id: body.user_id });
+      if (!target) return json({ error: 'user not found' }, 404);
+      const c = await cookies();
+      c.set('vep_uid', target.id, { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 30, secure: process.env.NODE_ENV === 'production' });
+      return json({ user: { id: target.id, email: target.email, name: target.name, role: target.role } });
+    }
+
+    if (p[0] === 'users' && p[1] && !p[2]) {
+      const err = requireAdmin(user); if (err) return err;
+      const body = await request.json();
+      const db = await getDb();
+      const updates = {};
+      if (body.role && ['admin', 'evaluator'].includes(body.role)) updates.role = body.role;
+      if (body.status && ['active', 'inactive'].includes(body.status)) updates.status = body.status;
+      if (body.name) updates.name = body.name;
+      if (Object.keys(updates).length === 0) return json({ error: 'no updates' }, 400);
+      await db.collection('users').updateOne({ id: p[1] }, { $set: updates });
+      const u = await db.collection('users').findOne({ id: p[1] });
+      return json({ user: { id: u.id, email: u.email, name: u.name, role: u.role, status: u.status } });
+    }
+
+    if (p[0] === 'users' && !p[1]) {
+      const err = requireAdmin(user); if (err) return err;
+      const body = await request.json();
+      if (!body.email) return json({ error: 'email required' }, 400);
+      const db = await getDb();
+      const existing = await db.collection('users').findOne({ email: body.email.toLowerCase() });
+      if (existing) return json({ error: 'user exists', user: { id: existing.id, email: existing.email, role: existing.role } }, 400);
+      const u = { id: uuidv4(), email: body.email.toLowerCase(), name: body.name || body.email.split('@')[0], role: body.role === 'admin' ? 'admin' : 'evaluator', status: 'active', created_at: new Date() };
+      await db.collection('users').insertOne(u);
+      return json({ user: { id: u.id, email: u.email, name: u.name, role: u.role, status: u.status } });
+    }
+
+    if (p[0] === 'blob' && p[1] === 'upload-token') {
+      const err = requireAdmin(user); if (err) return err;
+      const { handleUpload } = await import('@vercel/blob/client');
+      const body = await request.json();
+      try {
+        const jsonResponse = await handleUpload({
+          body,
+          request,
+          onBeforeGenerateToken: async () => ({
+            allowedContentTypes: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
+            maximumSizeInBytes: 500 * 1024 * 1024, // 500 MB
+            addRandomSuffix: true,
+            tokenPayload: JSON.stringify({ uid: user.id }),
+          }),
+          onUploadCompleted: async () => {},
+        });
+        return NextResponse.json(jsonResponse);
+      } catch (e) {
+        return json({ error: String(e.message || e) }, 400);
+      }
+    }
+
+    if (p[0] === 'campaigns' && !p[1]) {
+      const err = requireAdmin(user); if (err) return err;
+      // Accept either legacy multipart (small zips) OR new JSON with zip_url (client-direct upload).
+      const ct = request.headers.get('content-type') || '';
+      let name, agent_name, vertical, agent_prompt, zipBuf, zipBlobUrl;
+      if (ct.includes('application/json')) {
+        const body = await request.json();
+        name = body.name; agent_name = body.agent_name; vertical = body.vertical || '';
+        agent_prompt = body.agent_prompt || '';
+        zipBlobUrl = body.zip_url;
+        if (!zipBlobUrl) return json({ error: 'zip_url required' }, 400);
+        const r = await fetch(zipBlobUrl);
+        if (!r.ok) return json({ error: `failed to fetch zip blob: ${r.status}` }, 400);
+        zipBuf = Buffer.from(await r.arrayBuffer());
+      } else {
+        const form = await request.formData();
+        name = form.get('name'); agent_name = form.get('agent_name'); vertical = form.get('vertical') || '';
+        agent_prompt = form.get('agent_prompt') || '';
+        const promptFile = form.get('agent_prompt_file');
+        const zipFile = form.get('zip');
+        if (promptFile && promptFile instanceof File && promptFile.size > 0) agent_prompt = await promptFile.text();
+        if (!(zipFile instanceof File) || zipFile.size === 0) return json({ error: 'zip file or zip_url required' }, 400);
+        zipBuf = Buffer.from(await zipFile.arrayBuffer());
+      }
+      if (!name || !agent_name) return json({ error: 'name and agent_name required' }, 400);
+      if (!agent_prompt) return json({ error: 'agent_prompt required' }, 400);
+
+      const db = await getDb();
+      const campaign = { id: uuidv4(), name: String(name), agent_name: String(agent_name), agent_prompt: String(agent_prompt), vertical: String(vertical), jtbd_summary: '', created_by: user.id, status: 'active', created_at: new Date() };
+      await db.collection('campaigns').insertOne(campaign);
+
+      // Extract ZIP fully in memory. NO local filesystem writes anywhere.
+      const archive = new unzipper(zipBuf);
+      const entries = archive.getEntries();
+
+      const callMap = {};
+      for (const entry of entries) {
+        if (entry.isDirectory) continue;
+        const parts = entry.entryName.split('/').filter(Boolean);
+        if (parts.length < 2) continue;
+        if (parts[0].startsWith('__MACOSX') || parts[parts.length - 1].startsWith('._')) continue;
+        const folder = parts[0];
+        const fname = parts[parts.length - 1].toLowerCase();
+        if (!callMap[folder]) callMap[folder] = {};
+        if (fname.endsWith('.mp3') || fname.endsWith('.wav')) callMap[folder].audio = entry;
+        else if (fname === 'transcript.txt') callMap[folder].transcript = entry;
+      }
+
+      const createdCalls = [];
+      for (const [folder, files] of Object.entries(callMap)) {
+        if (!files.audio || !files.transcript) continue;
+        const callId = uuidv4();
+        const audioExt = files.audio.entryName.toLowerCase().endsWith('.wav') ? '.wav' : '.mp3';
+        // In-memory extraction to Buffer, then upload straight to Vercel Blob.
+        const audioBuf = files.audio.getData();
+        const transBuf = files.transcript.getData();
+        const audioKey = `campaigns/${campaign.id}/${callId}${audioExt}`;
+        const transKey = `campaigns/${campaign.id}/${callId}.txt`;
+        const audio_url = await uploadBuffer(audioKey, audioBuf, audioExt === '.wav' ? 'audio/wav' : 'audio/mpeg');
+        const transcript_url = await uploadBuffer(transKey, transBuf, 'text/plain; charset=utf-8');
+        const call = { id: callId, campaign_id: campaign.id, external_id: folder, audio_url, transcript_url, upload_status: 'pending', created_at: new Date() };
+        await db.collection('calls').insertOne(call);
+        createdCalls.push(callId);
+      }
+
+      // JTBD is one cheap Claude call — inline. Per-call AI labeling runs via Vercel Cron.
+      try {
+        const jtbd = await generateJTBD(campaign.agent_prompt);
+        if (jtbd) await db.collection('campaigns').updateOne({ id: campaign.id }, { $set: { jtbd_summary: jtbd } });
+      } catch (e) { console.error('JTBD err', e); }
+
+      return json({ campaign: { ...campaign, _id: undefined }, calls_created: createdCalls.length });
+    }
+
+    if (p[0] === 'jobs' && !p[1]) {
+      const err = requireAdmin(user); if (err) return err;
+      const body = await request.json();
+      const { campaign_id, evaluator_id, call_ids, name } = body;
+      if (!campaign_id || !evaluator_id || !Array.isArray(call_ids) || call_ids.length === 0) return json({ error: 'campaign_id, evaluator_id, call_ids required' }, 400);
+      const db = await getDb();
+      const ev = await db.collection('users').findOne({ id: evaluator_id, role: 'evaluator' });
+      if (!ev) return json({ error: 'evaluator not found' }, 404);
+      const existing = await db.collection('jobcalls').find({ call_id: { $in: call_ids } }).toArray();
+      const already = new Set(existing.map(e => e.call_id));
+      const fresh = call_ids.filter(id => !already.has(id));
+      if (fresh.length === 0) return json({ error: 'all calls already assigned' }, 400);
+      const job = { id: uuidv4(), campaign_id, evaluator_id, name: name || `Job ${new Date().toISOString().slice(0, 16)}`, status: 'assigned', created_at: new Date() };
+      await db.collection('jobs').insertOne(job);
+      await db.collection('jobcalls').insertMany(fresh.map(cid => ({ job_id: job.id, call_id: cid })));
+      return json({ job: { ...job, _id: undefined }, assigned: fresh.length });
+    }
+
+    if (p[0] === 'evaluations' && p[1] === 'start') {
+      const err = requireAuth(user); if (err) return err;
+      const body = await request.json();
+      const { call_id, job_id } = body;
+      const db = await getDb();
+      const jc = await db.collection('jobcalls').findOne({ job_id, call_id });
+      if (!jc) return json({ error: 'call not in job' }, 404);
+      const job = await db.collection('jobs').findOne({ id: job_id });
+      if (!job || (user.role !== 'admin' && job.evaluator_id !== user.id)) return json({ error: 'forbidden' }, 403);
+      let ev = await db.collection('evaluations').findOne({ call_id, job_id, evaluator_id: job.evaluator_id });
+      if (!ev) {
+        ev = { id: uuidv4(), call_id, job_id, evaluator_id: job.evaluator_id, status: 'in_progress', ai_review_complete: false, human_metrics_complete: false, failure_events_complete: false, started_at: new Date(), locked_at: null };
+        await db.collection('evaluations').insertOne(ev);
+      }
+      return json({ evaluation: { ...ev, _id: undefined } });
+    }
+
+    if (p[0] === 'evaluations' && p[1] && p[2] === 'ai-verdict') {
+      const err = requireAuth(user); if (err) return err;
+      const body = await request.json();
+      const { ailabel_id, verdict } = body;
+      const db = await getDb();
+      const ev = await db.collection('evaluations').findOne({ id: p[1] });
+      if (!ev) return json({ error: 'not found' }, 404);
+      if (user.role !== 'admin' && ev.evaluator_id !== user.id) return json({ error: 'forbidden' }, 403);
+      await db.collection('ailabels').updateOne({ id: ailabel_id, call_id: ev.call_id }, { $set: { evaluator_verdict: verdict, reviewed_by: ev.evaluator_id, reviewed_at: new Date() } });
+      const remaining = await db.collection('ailabels').countDocuments({ call_id: ev.call_id, evaluator_verdict: null });
+      await db.collection('evaluations').updateOne({ id: ev.id }, { $set: { ai_review_complete: remaining === 0 } });
+      return json({ ok: true, ai_review_complete: remaining === 0 });
+    }
+
+    if (p[0] === 'evaluations' && p[1] && p[2] === 'human-answer') {
+      const err = requireAuth(user); if (err) return err;
+      const body = await request.json();
+      const { metric_name, value } = body;
+      const db = await getDb();
+      const ev = await db.collection('evaluations').findOne({ id: p[1] });
+      if (!ev) return json({ error: 'not found' }, 404);
+      if (user.role !== 'admin' && ev.evaluator_id !== user.id) return json({ error: 'forbidden' }, 403);
+      const existing = await db.collection('humananswers').findOne({ evaluation_id: ev.id, metric_name });
+      if (existing) {
+        await db.collection('humananswers').updateOne({ id: existing.id }, { $set: { value, updated_at: new Date() } });
+      } else {
+        await db.collection('humananswers').insertOne({ id: uuidv4(), call_id: ev.call_id, job_id: ev.job_id, evaluator_id: ev.evaluator_id, evaluation_id: ev.id, metric_name, value, review_verdict: null, reviewed_by: null, reviewed_at: null, created_at: new Date() });
+      }
+      const call = await db.collection('calls').findOne({ id: ev.call_id });
+      const campaign = await db.collection('campaigns').findOne({ id: call.campaign_id });
+      const required = [...HUMAN_METRICS.map(m => m.key), ...(campaign?.vertical ? INDUSTRY_METRICS.map(m => m.key) : [])];
+      const answered = await db.collection('humananswers').find({ evaluation_id: ev.id }).toArray();
+      const answeredSet = new Set(answered.map(a => a.metric_name));
+      const complete = required.every(k => answeredSet.has(k));
+      await db.collection('evaluations').updateOne({ id: ev.id }, { $set: { human_metrics_complete: complete } });
+      return json({ ok: true, human_metrics_complete: complete });
+    }
+
+    if (p[0] === 'evaluations' && p[1] && p[2] === 'failure-event') {
+      const err = requireAuth(user); if (err) return err;
+      const body = await request.json();
+      const db = await getDb();
+      const ev = await db.collection('evaluations').findOne({ id: p[1] });
+      if (!ev) return json({ error: 'not found' }, 404);
+      if (user.role !== 'admin' && ev.evaluator_id !== user.id) return json({ error: 'forbidden' }, 403);
+      const count = await db.collection('failureevents').countDocuments({ evaluation_id: ev.id });
+      const fe = {
+        id: uuidv4(), call_id: ev.call_id, job_id: ev.job_id, evaluator_id: ev.evaluator_id, evaluation_id: ev.id,
+        failure_event_id: `${ev.call_id.slice(0, 8)}-${count + 1}`,
+        root_failure_turn: Number(body.root_failure_turn) || 0,
+        root_failure_type: body.root_failure_type,
+        root_failure_subtype: body.root_failure_subtype,
+        caller_triggered: !!body.caller_triggered,
+        cascade_depth: Number(body.cascade_depth) || 0,
+        cascade_turn_ids: body.cascade_turn_ids || '',
+        recovery_attempted: !!body.recovery_attempted,
+        recovery_type: body.recovery_type || null,
+        recovery_outcome: body.recovery_outcome || null,
+        failure_surfaced_to_caller: !!body.failure_surfaced_to_caller,
+        caller_sentiment_shift: body.caller_sentiment_shift || null,
+        policy_gap_or_violation: body.policy_gap_or_violation || 'N/A',
+        vertical_context: body.vertical_context || '',
+        annotator_mode: 'human',
+        annotator_confidence: body.annotator_confidence || 'Medium',
+        created_at: new Date(),
+      };
+      await db.collection('failureevents').insertOne(fe);
+      await db.collection('evaluations').updateOne({ id: ev.id }, { $set: { failure_events_complete: true } });
+      return json({ failure_event: { ...fe, _id: undefined } });
+    }
+
+    if (p[0] === 'evaluations' && p[1] && p[2] === 'mark-no-failures') {
+      const err = requireAuth(user); if (err) return err;
+      const db = await getDb();
+      const ev = await db.collection('evaluations').findOne({ id: p[1] });
+      if (!ev) return json({ error: 'not found' }, 404);
+      if (user.role !== 'admin' && ev.evaluator_id !== user.id) return json({ error: 'forbidden' }, 403);
+      await db.collection('evaluations').updateOne({ id: ev.id }, { $set: { failure_events_complete: true } });
+      return json({ ok: true });
+    }
+
+    if (p[0] === 'evaluations' && p[1] && p[2] === 'lock') {
+      const err = requireAuth(user); if (err) return err;
+      const db = await getDb();
+      const ev = await db.collection('evaluations').findOne({ id: p[1] });
+      if (!ev) return json({ error: 'not found' }, 404);
+      if (user.role !== 'admin' && ev.evaluator_id !== user.id) return json({ error: 'forbidden' }, 403);
+      if (!ev.ai_review_complete || !ev.human_metrics_complete || !ev.failure_events_complete) return json({ error: 'not all passes complete' }, 400);
+      const timeSpent = ev.started_at ? Math.round((Date.now() - new Date(ev.started_at).getTime()) / 1000) : 0;
+      await db.collection('evaluations').updateOne({ id: ev.id }, { $set: { status: 'locked', locked_at: new Date(), time_spent_sec: timeSpent } });
+      return json({ ok: true });
+    }
+
+    if (p[0] === 'qa' && p[1] === 'human-answer') {
+      const err = requireAdmin(user); if (err) return err;
+      const body = await request.json();
+      const db = await getDb();
+      await db.collection('humananswers').updateOne({ id: body.answer_id }, { $set: { review_verdict: body.verdict, reviewed_by: user.id, reviewed_at: new Date() } });
+      return json({ ok: true });
+    }
+    if (p[0] === 'qa' && p[1] === 'ai-verdict') {
+      const err = requireAdmin(user); if (err) return err;
+      const body = await request.json();
+      const db = await getDb();
+      await db.collection('ailabels').updateOne({ id: body.ailabel_id }, { $set: { qa_verdict: body.verdict, qa_reviewed_by: user.id, qa_reviewed_at: new Date() } });
+      return json({ ok: true });
+    }
+
+    return json({ error: 'not found', path: p }, 404);
+  } catch (e) {
+    console.error('POST error', e);
+    return json({ error: String(e.message || e) }, 500);
+  }
+}

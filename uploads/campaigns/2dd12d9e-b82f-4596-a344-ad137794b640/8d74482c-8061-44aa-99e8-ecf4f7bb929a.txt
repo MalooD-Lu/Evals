@@ -1,0 +1,5 @@
+@2026-06-30 17:47:42 assistant: नमस्ते, मैं अदिति हूँ। मैं यहाँ आपकी सेहत और शरीर से जुड़े सवालों पर बात करने के लिए आपकी एक दोस्त जैसी सहायक हूँ। आप मुझसे बिना किसी झिझक के कुछ भी पूछ सकती हैं। बताइए, मैं आपकी किस तरह मदद कर सकती हूँ?
+@2026-06-30 17:47:47 user: Hello. Hello
+@2026-06-30 17:47:51 assistant: Hello! It's great to hear from you. How can I help you today?
+@2026-06-30 17:47:52 user: Hello?
+@2026-06-30 17:47:56 assistant: Hello again! I'm here. What would you like to talk about?

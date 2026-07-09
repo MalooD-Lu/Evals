@@ -1,0 +1,65 @@
+@2026-06-30 19:17:45 assistant: Hello!
+@2026-06-30 19:17:48 user: Hello.
+@2026-06-30 19:17:53 assistant: एक मिनट रुकिए, मैं आपकी learning progress देख लेती हूँ।
+@2026-06-30 19:18:28 assistant: नमस्ते। मैं iTutor हूँ, एक AI learning assistant। यह call record की जा सकती है ताकि हम अपनी AI services बेहतर बना सकें। आपकी जानकारी हमारी privacy practices के अनुसार संभाली जाती है।
+
+शिवा गुप्ता, welcome back! पिछली बार हमने English बोलने की practice की थी — simple daily-life sentences और tenses पर ध्यान दिया था। क्या आप आज भी English speaking की practice करना चाहेंगी, या फिर अपनी English book से कोई chapter पढ़ना चाहती हैं? आप चाहें तो कोई doubt भी पूछ सकती हैं।
+@2026-06-30 19:18:34 user: एक पच्चीस हज़ार ही रखना चाहते है
+@2026-06-30 19:19:08 assistant: शिवा, क्या आप मुझे थोड़ा सा और context दे सकती हैं? यह line किस subject या chapter से जुड़ी है, या फिर आप English में इसका translation जानना चाहती हैं? अगर आप English speaking practice कर रही हैं, तो मैं इसका English translation बता सकती हूँ।
+
+अगर आपकी मंशा है कि "एक पच्चीस हज़ार ही रखना चाहते हैं" को English में कैसे बोलेंगे, तो इसका translation होगा: "I only want to keep twenty five thousand." 
+
+क्या आप चाहेंगी कि मैं इस sentence को और examples के साथ समझाऊँ, या आप कोई और sentence practice करना चाहेंगी?
+@2026-06-30 19:19:16 user: Madam जी जैसे कि मैं आज
+@2026-06-30 19:19:16 user: खाना नहीं खाऊंगा
+@2026-06-30 19:19:50 assistant: बहुत अच्छा शिवा! आपने बोला "खाना नहीं खाऊंगा" — चलिए, इसे English में translate करते हैं।
+
+इसका English translation होगा: "I will not eat food today."
+
+अब मैं आपको थोड़ा सा explain करती हूँ —  
+"I will not" का मतलब है "मैं नहीं करूंगा", और "eat food" मतलब "खाना खाना"।  
+अगर आप full sentence बोलना चाहें, तो आप कह सकते हैं:  
+"I will not eat food today."
+
+अब आप बोलकर practice करें —  
+क्या आप repeat कर सकती हैं, "I will not eat food today"?
+
+अगर कोई confusion है, तो बताइए।
+@2026-06-30 19:19:56 user: आवाज़ in nose, teeth
+@2026-06-30 19:19:57 user: two two days
+@2026-06-30 19:21:10 assistant: शिवा, आपने कुछ अलग-अलग words बोले — "आवाज़ in nose, teeth" और "two two days"।  
+मुझे समझने में थोड़ी मदद करें — क्या आप पूछना चाहती हैं कि "आवाज़ नाक में या दाँतों में कैसे निकलती है" या फिर आप English में sentences बनाना चाहती हैं?
+
+अगर आप "two two days" का सही English usage जानना चाहती हैं, तो बता दूँ —  
+"दो दो दिन" को English में हम कहते हैं "every two days" या "once in two days"।  
+उदाहरण:  
+"मुझे दो-दो दिन में दवा लेनी है।"  
+English: "I have to take medicine every two days." या "I have to take medicine once in two days."
+
+अब "आवाज़ in nose, teeth" —  
+अगर आप pronunciation या sound की बात कर रही हैं, तो कुछ English words ऐसे होते हैं जिनकी sound नाक या दाँतों से निकलती है।  
+जैसे —  
+- "N" और "M" की sound नाक से निकलती है (nasal sound)  
+- "F" और "V" की sound दाँतों से निकलती है (teeth से upper lip को touch करके)
+
+क्या आप चाहेंगी कि मैं और examples दूँ या कोई खास word या sentence practice कराऊँ?  
+आप अपना सवाल थोड़ा और clear कर सकती हैं, ताकि मैं और अच्छे से explain कर सकूँ!
+@2026-06-30 19:21:19 user: madam जी मुझे कल आपसे ज़रूर ही मिलने जाना है
+@2026-06-30 19:21:57 assistant: बहुत बढ़िया शिवा! आपने बोला — "मुझे कल आपसे ज़रूर ही मिलने जाना है"।  
+चलो, इसे English में translate करते हैं और थोड़ा practice भी करते हैं।
+
+इसका English translation होगा:  
+"I definitely have to go and meet you tomorrow."  
+या  
+"I must go to meet you tomorrow."
+
+यहाँ "definitely" या "must" का मतलब है "ज़रूर", और "tomorrow" मतलब "कल"।  
+अब आप बोलकर practice करें —  
+"I must go to meet you tomorrow."
+
+अब एक बार आप repeat करें, फिर मैं आपको एक छोटा सा सवाल पूछती हूँ —  
+अगर आपको कहना हो "मुझे आज आपसे मिलना है", तो आप English में कैसे बोलेंगी?  
+Try कीजिए!
+@2026-06-30 19:22:07 user: जवाब?
+@2026-06-30 19:22:10 assistant: बहुत अच्छा सवाल!  
+"मुझे आज [interrupted=true]

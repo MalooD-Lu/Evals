@@ -1,0 +1,71 @@
+@2026-06-30 18:20:00 assistant: Hi, thanks for joining. I’ll guide you through a short screening conversation now. Are you ready to start?
+@2026-06-30 18:20:02 user: Yes.
+@2026-06-30 18:20:15 assistant: Great. To start, can you walk me through a Power BI solution you built end to end, from understanding the need through development, testing, and rollout?
+@2026-06-30 18:20:46 user: At JPMorgan, when I used to work there, there was need for the executives to see p and l from different business units on a periodic, which is monthly, quarterly, or an annual basis and compare it to the prior year period. So I had to sit down with the right stakeholders understand what is it that they are
+@2026-06-30 18:20:48 user: looking for.
+@2026-06-30 18:20:50 user: Create business rules.
+@2026-06-30 18:20:53 user: Develop the solution
+@2026-06-30 18:20:55 user: test the solution,
+@2026-06-30 18:20:57 user: document the solution,
+@2026-06-30 18:21:02 user: and then deploy it and train the users.
+@2026-06-30 18:21:14 assistant: Understood. What part of that work did you personally own—were you hands-on with the Power BI modeling, report design, or data integration steps?
+@2026-06-30 18:21:29 user: I was more involved in the first two parts. Data integration steps, I did have some involvement, but I was not fully involved. But the other two aspects, was fully involved.
+@2026-06-30 18:21:40 assistant: Got it. Tell me about a time you designed a report or dashboard in Power BI that stakeholders actually used to make decisions.
+@2026-06-30 18:22:18 user: The same system that I'm talking about, once it was deployed, it was actually used by stakeholders to make decisions. So for example, well management unit at JPMorgan. So the executives are at the business units p and l between for the last month comparing it to the previous year's month, same month in previous year, and then current quarter and previous quarter loss year's quarter results comparing the two. And then there was some like, if there was
+@2026-06-30 18:22:44 user: some special things that happened with the BU like a reorg or any so the dashboard reports would actually account for those and do plus or minus those numbers and then flag anything that was standing outside the allowed parameters. And then the would be able to quickly adapt to what their saw and
+@2026-06-30 18:22:55 user: if there were red flags, they would actually act on it, which is basically more proactively get involved in the business unit.
+@2026-06-30 18:22:56 user: And see what's happening.
+@2026-06-30 18:23:00 assistant: Makes sense. Describe your SQL experience.
+@2026-06-30 18:23:16 user: Like, twenty years of SQL experience, you know, just you know, I I feel I pretty much know it well. Union clauses, nested SQL, left join, right join, you name it.
+@2026-06-30 18:23:29 assistant: Understood. Tell me about a time you had to extract, transform, and load data for a reporting solution using SQL, Power Query, or related tools.
+@2026-06-30 18:24:15 user: Yeah. So the same system that I talked about earlier, JPMorgan, it involved getting feeds from all these different business units, which is their performance, and each had a different accounting system. So we were receiving feeds. So that's the extraction part. And then, obviously, we have all these hundred different business units, so the data is transformed into uniform format to be loaded into the application I was part of. It's loaded into the Oracle and SQL databases that we had. And then we had to use the Power BI tools to create the dashboard extra read the data and present the when graphically, you know, understandable format.
+@2026-06-30 18:24:25 assistant: Got it. Can you share an example of a data quality or integration issue you uncovered in your analysis and how you resolved it?
+@2026-06-30 18:25:32 user: Uh, data quality. I mean, the business, you know, units that, uh, you know, have been around mature organizations, they have been on IT for a very long time. Uh, so direct quality has been less of an issue. Although there's, you know, occasionally, in where, like, a a a a specific view is exploring some brand new concepts, and what they do is up with spreadsheets, and then they end up with ten spreadsheets. Different users using eight or ten different spreadsheets. And then they want once the business has figured out that, okay, this is, uh, how we wanna Now they're ready for a real system instead of living in Excel. Then we would create the application. But, obviously, now we're looking at ten different spreadsheets and not all users are the same. And who knows how the spread were created without any validations. So when we're doing extraction and transformation concepts, you know, so the the data quality is examined in the extraction and transformation part. And whenever data
+@2026-06-30 18:25:34 user: in
+@2026-06-30 18:25:52 user: if in the whenever problems in the data are as identified, it's turned back to the end users, and we ask them to correct certain things. And and then, you know, once that data is corrected, or clarified, then we it's transformed and loaded again.
+@2026-06-30 18:26:01 assistant: Understood. Describe a situation where you used DAX, M, or SQL to solve a reporting problem that was not straightforward.
+@2026-06-30 18:26:18 user: I do not have experience with DAX or M. SQL, I have tons of experience. And every reporting system has utilized SQL. So that's where I have lived last twenty years.
+@2026-06-30 18:26:28 assistant: Noted. Tell me about your experience working with enterprise data or asset management data and what made that environment complex.
+@2026-06-30 18:26:54 user: Like, the well, the example of the dashboard executive dashboard, I talked about, we were dealing with a hundred different business units. So what made it complex was you know, extracting data and working with stakeholders. So many diverse stakeholders and global users. So the complexity was the sheer number of
+@2026-06-30 18:27:05 user: you know, diverse business units When I say diverse, not just different business units, but global cultural differences also. So that
+@2026-06-30 18:27:06 user: were made it a little complex.
+@2026-06-30 18:27:15 assistant: Got it. Can you describe any work you have done with HxGN EAM or another enterprise asset management platform?
+@2026-06-30 18:28:02 user: I'm familiar with asset management. Uh, I've never, uh, worked with but I am familiar with the asset management concepts, basically a company has tons of assets like laptops, furniture, factories, equipment, have you. And it's a system to basically see what assets we have, what is their depreciation, when is it what is the life cycle? How long are they expected to last? And then and then when should we be reordering them or or, I guess, turning it around for maintenance schedule, those type of things. So know, I'm familiar with the concepts, but have I ever actually worked in an environment like that? The answer is no.
+@2026-06-30 18:28:12 assistant: Understood. Walk me through a reporting project where understanding the underlying relational data structure was critical to getting the output right.
+@2026-06-30 18:28:29 user: Every single system in the twenty years, you know, when you're working with the database systems, this is a key requirement. Every database that I've worked with is a relational data structure. And
+@2026-06-30 18:28:33 user: it's basically, you need to understand the data structure.
+@2026-06-30 18:28:44 assistant: Right. Can you give a specific example of a project where the relationships or joins were especially important to get the reporting correct?
+@2026-06-30 18:28:59 user: Yeah. Every single system. Yeah. This is a repeat of the previous question, basically. Relationships, joins are is no different than a relational database. So you're really talking about one the both questions are one and the same thing.
+@2026-06-30 18:29:09 assistant: Understood. Describe a time when you met with business users to scope a reporting need and turn it into a practical BI solution.
+@2026-06-30 18:29:12 user: Same
+@2026-06-30 18:29:15 user: project that I already talked about.
+@2026-06-30 18:29:16 user: In the beginning.
+@2026-06-30 18:29:25 assistant: Got it. Tell me about a situation where you had to explain technical reporting details to non-technical stakeholders.
+@2026-06-30 18:29:33 user: Same system that I already talked about.
+@2026-06-30 18:29:44 assistant: Okay. Can you share an example of creating a mock-up or proof of concept to align stakeholders before full development?
+@2026-06-30 18:30:08 user: Yeah. Most projects require, before we go full scale, development, we create screen mock ups and show to the users and users sign off. But in reality, know, what I've noticed is at that stage, when users seeing mock ups,
+@2026-06-30 18:30:23 user: on on a piece of paper or a static markup on a screen. Even they don't have a comprehension. So, yeah, we have done all of that. It's a good starting point, but it it's not very
+@2026-06-30 18:30:38 user: practical. It's the practical part really comes up when you actually deploy the solution to the end users. So when they actually start using it, start deploying it, and then they they ask, they when they actually have a better understanding of what
+@2026-06-30 18:30:45 user: you know, not just the buttons, but the what output is, then they have more
+@2026-06-30 18:30:55 assistant: Makes sense. Tell me about a time you were juggling multiple reporting or analytics initiatives at once and how you kept everything moving.
+@2026-06-30 18:31:07 user: The same JPMorgan system, you know, with a hundred plus business units. It had that. So what we did was we had
+@2026-06-30 18:31:27 user: global liaisons. So they would turn in, and then then the globe each country would roll up to, like, a region like Asia, Europe, what have you. And then we would get certain those minutes meetings to bring some consensus. So, yeah, it's been an ongoing process.
+@2026-06-30 18:31:35 assistant: Understood. Describe a high-pressure deadline you faced on a BI or data project and how you handled it.
+@2026-06-30 18:31:55 user: Yeah. It's a you know, there's always deadline issues, and it's all there's always it's whenever we start developing a system, you know, stakeholders share only so much that they can comprehend and visualize. So but, you know, we
+@2026-06-30 18:32:11 user: budget extra time to go for the back and forth process knowing that we don't live in perfect world. And we also realized that there's a additional scrum cycles that will be needed to go from
+@2026-06-30 18:32:14 user: you know, first one dot o to a final release.
+@2026-06-30 18:32:24 assistant: Got it. Share an example of a project where you had to work independently while still coordinating with a lead or cross-functional team.
+@2026-06-30 18:32:42 user: Yeah. The same project that I talked about, you know, I had to do a lot of independent work, but there was a senior management team that we had to also work with. And there were different global liaisons, the different regional liaisons. Which we had to, you know, basically work with.
+@2026-06-30 18:32:50 assistant: Understood. Tell me about your experience working in an Agile delivery model on reporting or analytics projects.
+@2026-06-30 18:33:02 user: Yes. The that's been the modus operandi for the last ten some years, you know, which is not to
+@2026-06-30 18:33:03 assistant: Got it. [interrupted=true]
+@2026-06-30 18:33:12 user: take large report not to take large requirements and disappear, but more to take smaller requirements, do small shorter scum cycles.
+@2026-06-30 18:33:21 assistant: Makes sense. Describe a time you had to improve the performance of a Power BI report, dataset, or query.
+@2026-06-30 18:33:48 user: Yeah. There's always gonna be times, you know, we deploy the solution. We don't we're not really a hundred percent sure users are gonna use which aspects of system, how frequently. And, obviously, if something is being used on a daily basis and it's running slow, so they would come back to us. Then we would basically look at the indexes that are there. We
+@2026-06-30 18:33:48 user: would tweak all those indexes and do better quality joins.
+@2026-06-30 18:33:55 assistant: That covers what I wanted to go through. Before we wrap up, do you have any questions for the recruiter I can pass on?
+@2026-06-30 18:34:02 user: How many days is this job on-site versus hybrid?
+@2026-06-30 18:34:13 assistant: The role requires four days onsite in New York City and one day remote each week. I’ll have the recruiter follow up with any other specifics. Any other questions?
+@2026-06-30 18:34:20 user: Where exactly is the position in New York City up own, downtown, midtown? Where exactly?
+@2026-06-30 18:34:30 assistant: I’ll have the recruiter follow up with the exact location details for you. Thanks so much for your time today. The team will review everything and reach out with next steps.
+@2026-06-30 18:34:42 user: Good. Improved. Eight this one feedback.

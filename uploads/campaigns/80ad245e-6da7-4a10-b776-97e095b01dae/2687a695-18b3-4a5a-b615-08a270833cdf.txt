@@ -1,0 +1,9 @@
+Agent: Hello, thank you for calling. How can I help you today?
+Customer: Hi, I need to pay my overdue balance.
+Agent: I can help with that. Can you verify your account number?
+Customer: Yes, it's 1234567890.
+Agent: Thank you. I see a balance of $250 due. Would you like to pay today?
+Customer: Yes, please charge my card on file.
+Agent: Done. Your payment of $250 has been processed successfully.
+Customer: Great, thank you.
+Agent: You're welcome. Have a great day.

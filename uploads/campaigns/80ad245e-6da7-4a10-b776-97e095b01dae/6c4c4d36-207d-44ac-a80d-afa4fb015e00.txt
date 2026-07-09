@@ -1,0 +1,8 @@
+Agent: Hello, how can I help you?
+Customer: I want to speak to a human, this is stupid.
+Agent: I understand, let me transfer you to a supervisor.
+Customer: About time. This is ridiculous.
+Agent: Please hold. Actually, I don't have that ability. Let me try again.
+Customer: I said human! Are you deaf?
+Agent: I apologize for the confusion. I'll do my best to help.
+Customer: Forget it. Bye.

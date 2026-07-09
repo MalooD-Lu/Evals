@@ -1,0 +1,10 @@
+@2026-06-30 17:55:56 assistant: Hello!
+@2026-06-30 17:56:00 user: Hello allowed की spelling क्या होगी?
+@2026-06-30 17:56:07 assistant: एक मिनट रुकिए, मैं आपकी learning progress देख लेती हूँ।
+@2026-06-30 17:56:47 assistant: नमस्ते। मैं iTutor हूँ, एक AI learning assistant। यह call record की जा सकती है ताकि हम अपनी AI services बेहतर बना सकें। आपकी जानकारी हमारी privacy practices के अनुसार संभाली जाती है।
+
+विक्रम, welcome back! आपने पूछा "allowed" की spelling क्या होगी? इसका spelling होता है — A, L, L, O, W, E, D. 
+
+मतलब — allowed का मतलब होता है "अनुमति दी गई" या "इजाज़त दी गई"।
+
+अगर आप चाहें तो मैं आपको इसका इस्तेमाल sentence में भी समझा सकती हूँ। क्या आप example चाहेंगे [interrupted=true]

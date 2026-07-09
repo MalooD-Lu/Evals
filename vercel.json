@@ -1,0 +1,13 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/label",
+      "schedule": "* * * * *"
+    }
+  ],
+  "functions": {
+    "app/api/[[...path]]/route.js": {
+      "maxDuration": 300
+    }
+  }
+}
