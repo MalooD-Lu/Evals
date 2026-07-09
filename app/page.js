@@ -14,6 +14,10 @@ import { Progress } from '@/components/ui/progress';
 import { toast } from 'sonner';
 import { Loader2, Upload, LogOut, Check, X, ChevronRight, Users, LayoutDashboard, ListChecks, Headphones, FileAudio, Sparkles, ArrowLeft, Plus, ShieldCheck, Trash2, Info } from 'lucide-react';
 
+// TEMP FLAG: AI review pass is hidden for now. Flip to true to bring the tab back.
+// (Backend has a matching flag in app/api/[[...path]]/route.js — AI_REVIEW_ENABLED)
+const AI_REVIEW_ENABLED = false;
+
 const AI_METRICS = [
   { key: 'call_outcome', label: 'Call outcome', type: 'boolean' },
   { key: 'task_completion', label: 'Task completion', type: 'boolean' },
@@ -696,7 +700,7 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
   const [ailabels, setAilabels] = useState([]);
   const [humanAnswers, setHumanAnswers] = useState({});
   const [failureEvents, setFailureEvents] = useState([]);
-  const [tab, setTab] = useState('ai');
+  const [tab, setTab] = useState(AI_REVIEW_ENABLED ? 'ai' : 'human');
   const [showPrompt, setShowPrompt] = useState(false);
   const [showFailure, setShowFailure] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -755,7 +759,7 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
   const { call, campaign, transcript } = callData;
   const locked = evaluation?.status === 'locked';
   const showIndustry = !!campaign?.vertical;
-  const allComplete = evaluation?.ai_review_complete && evaluation?.human_metrics_complete && evaluation?.failure_events_complete;
+  const allComplete = (AI_REVIEW_ENABLED ? evaluation?.ai_review_complete : true) && evaluation?.human_metrics_complete && evaluation?.failure_events_complete;
 
   return (
     <div className="space-y-4">
@@ -801,7 +805,7 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
                 <CardTitle className="text-sm">Evaluation</CardTitle>
                 {evaluation && (
                   <div className="flex gap-1">
-                    <Badge variant={evaluation.ai_review_complete ? 'default' : 'outline'} className="text-[10px]">AI {evaluation.ai_review_complete ? '✓' : ''}</Badge>
+                    {AI_REVIEW_ENABLED && <Badge variant={evaluation.ai_review_complete ? 'default' : 'outline'} className="text-[10px]">AI {evaluation.ai_review_complete ? '✓' : ''}</Badge>}
                     <Badge variant={evaluation.human_metrics_complete ? 'default' : 'outline'} className="text-[10px]">Human {evaluation.human_metrics_complete ? '✓' : ''}</Badge>
                     <Badge variant={evaluation.failure_events_complete ? 'default' : 'outline'} className="text-[10px]">Failures {evaluation.failure_events_complete ? '✓' : ''}</Badge>
                   </div>
@@ -810,11 +814,12 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
             </CardHeader>
             <CardContent>
               <Tabs value={tab} onValueChange={setTab}>
-                <TabsList className="grid w-full grid-cols-3">
-                  <TabsTrigger value="ai">AI review</TabsTrigger>
+                <TabsList className={`grid w-full ${AI_REVIEW_ENABLED ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                  {AI_REVIEW_ENABLED && <TabsTrigger value="ai">AI review</TabsTrigger>}
                   <TabsTrigger value="human">Human</TabsTrigger>
                   <TabsTrigger value="failures">Failures</TabsTrigger>
                 </TabsList>
+                {AI_REVIEW_ENABLED && (
                 <TabsContent value="ai" className="space-y-2 max-h-[500px] overflow-auto pr-1">
                   {ailabels.length === 0 && <div className="text-sm text-muted-foreground p-4 text-center">Not yet labeled</div>}
                   {AI_METRICS.map(m => {
@@ -848,6 +853,7 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
                     );
                   })}
                 </TabsContent>
+                )}
 
                 <TabsContent value="human" className="space-y-3 max-h-[500px] overflow-auto pr-1">
                   {[...HUMAN_METRICS, ...(showIndustry ? INDUSTRY_METRICS : [])].map(m => (
