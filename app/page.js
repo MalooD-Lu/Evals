@@ -71,13 +71,14 @@ async function api(path, opts = {}) {
 function Login({ onLogin }) {
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
 
   async function submit(e) {
     e.preventDefault();
     setLoading(true);
     try {
-      const { user } = await api('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, name }) });
+      const { user } = await api('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, name, password }) });
       toast.success(`Welcome, ${user.name}`);
       onLogin(user);
     } catch (e) { toast.error(e.message); } finally { setLoading(false); }
@@ -102,6 +103,10 @@ function Login({ onLogin }) {
             <div className="space-y-2">
               <Label htmlFor="name">Name (optional)</Label>
               <Input id="name" value={name} onChange={e => setName(e.target.value)} placeholder="Your name" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="password">Password</Label>
+              <Input id="password" type="password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••" />
             </div>
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
@@ -432,18 +437,20 @@ function AssignDialog({ open, onOpenChange, campaignId, callIds, onDone }) {
 }
 
 function InviteDialog({ open, onOpenChange, onCreated }) {
-  const [email, setEmail] = useState(''); const [name, setName] = useState(''); const [role, setRole] = useState('evaluator');
+  const [email, setEmail] = useState(''); const [name, setName] = useState(''); const [role, setRole] = useState('evaluator'); const [password, setPassword] = useState('');
   async function submit() {
-    try { await api('/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, name, role }) }); toast.success('Created'); setEmail(''); setName(''); onCreated(); }
+    if (!password) { toast.error('Set a password for this user'); return; }
+    try { await api('/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, name, role, password }) }); toast.success('Created'); setEmail(''); setName(''); setPassword(''); onCreated(); }
     catch (e) { toast.error(e.message); }
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <DialogHeader><DialogTitle>Invite user</DialogTitle><DialogDescription>They&apos;ll appear in the login list.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Invite user</DialogTitle><DialogDescription>Share the email and password with them so they can sign in.</DialogDescription></DialogHeader>
         <div className="space-y-3">
           <div className="space-y-1.5"><Label>Email</Label><Input type="email" value={email} onChange={e => setEmail(e.target.value)} /></div>
           <div className="space-y-1.5"><Label>Name</Label><Input value={name} onChange={e => setName(e.target.value)} /></div>
+          <div className="space-y-1.5"><Label>Password</Label><Input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Set an initial password" /></div>
           <div className="space-y-1.5"><Label>Role</Label>
             <Select value={role} onValueChange={setRole}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
               <SelectItem value="evaluator">Evaluator</SelectItem><SelectItem value="admin">Admin</SelectItem>
@@ -456,11 +463,34 @@ function InviteDialog({ open, onOpenChange, onCreated }) {
   );
 }
 
+function ResetPasswordDialog({ user, onOpenChange, onDone }) {
+  const [password, setPassword] = useState('');
+  useEffect(() => { setPassword(''); }, [user]);
+  async function submit() {
+    if (!password) { toast.error('Enter a new password'); return; }
+    try {
+      await api(`/users/${user.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
+      toast.success(`Password updated for ${user.email}`);
+      onDone();
+    } catch (e) { toast.error(e.message); }
+  }
+  return (
+    <Dialog open={!!user} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Reset password</DialogTitle><DialogDescription>{user ? `Set a new password for ${user.email}` : ''}</DialogDescription></DialogHeader>
+        <div className="space-y-1.5"><Label>New password</Label><Input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="New password" /></div>
+        <DialogFooter><Button onClick={submit}>Update password</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ---------- Users view (all users, admins + evaluators) ----------
 function EvaluatorsList({ onBack, onSwitch }) {
   const [users, setUsers] = useState([]);
   const [stats, setStats] = useState({});
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [resetPwUser, setResetPwUser] = useState(null);
   async function load() {
     try {
       const { users } = await api('/users');
@@ -485,7 +515,7 @@ function EvaluatorsList({ onBack, onSwitch }) {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold">Users</h1>
-          <p className="text-sm text-muted-foreground">Add users by email and assign a role. They can then sign in with just their email.</p>
+          <p className="text-sm text-muted-foreground">Add users by email, set a password, and assign a role. Share the password with them so they can sign in.</p>
         </div>
         <Button onClick={() => setInviteOpen(true)}><Plus className="w-4 h-4 mr-2" />Add user</Button>
       </div>
@@ -526,7 +556,10 @@ function EvaluatorsList({ onBack, onSwitch }) {
                           : <span className="text-muted-foreground text-xs">not QA&apos;d</span>
                       ) : <span className="text-muted-foreground">—</span>}
                     </td>
-                    <td className="p-3 text-right"><Button size="sm" variant="outline" onClick={() => onSwitch(u.id)}>Login as</Button></td>
+                    <td className="p-3 text-right space-x-1.5">
+                      <Button size="sm" variant="outline" onClick={() => setResetPwUser(u)}>Reset password</Button>
+                      <Button size="sm" variant="outline" onClick={() => onSwitch(u.id)}>Login as</Button>
+                    </td>
                   </tr>
                 );
               })}
@@ -536,6 +569,7 @@ function EvaluatorsList({ onBack, onSwitch }) {
         </CardContent>
       </Card>
       <InviteDialog open={inviteOpen} onOpenChange={setInviteOpen} onCreated={() => { setInviteOpen(false); load(); }} />
+      <ResetPasswordDialog user={resetPwUser} onOpenChange={(v) => !v && setResetPwUser(null)} onDone={() => setResetPwUser(null)} />
     </div>
   );
 }
