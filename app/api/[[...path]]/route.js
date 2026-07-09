@@ -5,6 +5,7 @@ import { uploadBuffer, fetchText } from '@/lib/blob';
 import { list } from '@vercel/blob';
 import { neon } from '@neondatabase/serverless';
 import { AI_METRICS, HUMAN_METRICS, INDUSTRY_METRICS, buildLabelingPrompt } from '@/lib/metrics';
+import { hashPassword, verifyPassword } from '@/lib/auth';
 import { v4 as uuidv4 } from 'uuid';
 import { cookies } from 'next/headers';
 import unzipper from 'adm-zip';
@@ -352,15 +353,20 @@ export async function POST(request) {
   try {
     if (p[0] === 'auth' && p[1] === 'login') {
       const body = await request.json();
-      const { email, name, role } = body;
+      const { email, name, role, password } = body;
       if (!email) return json({ error: 'email required' }, 400);
+      if (!password) return json({ error: 'password required' }, 400);
       const db = await getDb();
       let u = await db.collection('users').findOne({ email: email.toLowerCase() });
       if (!u) {
         const count = await db.collection('users').countDocuments();
-        const finalRole = count === 0 ? 'admin' : (role || 'evaluator');
-        u = { id: uuidv4(), email: email.toLowerCase(), name: name || email.split('@')[0], role: finalRole, status: 'active', created_at: new Date() };
+        if (count > 0) return json({ error: 'account not found — ask your admin to add you' }, 404);
+        // First-ever user: self-registers as admin with the password they just chose.
+        u = { id: uuidv4(), email: email.toLowerCase(), name: name || email.split('@')[0], role: 'admin', status: 'active', password_hash: hashPassword(password), created_at: new Date() };
         await db.collection('users').insertOne(u);
+      } else {
+        if (!u.password_hash) return json({ error: 'no password set for this account — ask your admin to set one' }, 401);
+        if (!verifyPassword(password, u.password_hash)) return json({ error: 'incorrect password' }, 401);
       }
       const c = await cookies();
       c.set('vep_uid', u.id, { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 30, secure: process.env.NODE_ENV === 'production' });
@@ -372,6 +378,7 @@ export async function POST(request) {
       return json({ ok: true });
     }
     if (p[0] === 'auth' && p[1] === 'switch') {
+      const err = requireAdmin(user); if (err) return err;
       const body = await request.json();
       const db = await getDb();
       const target = await db.collection('users').findOne({ id: body.user_id });
@@ -389,6 +396,7 @@ export async function POST(request) {
       if (body.role && ['admin', 'evaluator'].includes(body.role)) updates.role = body.role;
       if (body.status && ['active', 'inactive'].includes(body.status)) updates.status = body.status;
       if (body.name) updates.name = body.name;
+      if (body.password) updates.password_hash = hashPassword(body.password);
       if (Object.keys(updates).length === 0) return json({ error: 'no updates' }, 400);
       await db.collection('users').updateOne({ id: p[1] }, { $set: updates });
       const u = await db.collection('users').findOne({ id: p[1] });
@@ -399,10 +407,11 @@ export async function POST(request) {
       const err = requireAdmin(user); if (err) return err;
       const body = await request.json();
       if (!body.email) return json({ error: 'email required' }, 400);
+      if (!body.password) return json({ error: 'password required' }, 400);
       const db = await getDb();
       const existing = await db.collection('users').findOne({ email: body.email.toLowerCase() });
       if (existing) return json({ error: 'user exists', user: { id: existing.id, email: existing.email, role: existing.role } }, 400);
-      const u = { id: uuidv4(), email: body.email.toLowerCase(), name: body.name || body.email.split('@')[0], role: body.role === 'admin' ? 'admin' : 'evaluator', status: 'active', created_at: new Date() };
+      const u = { id: uuidv4(), email: body.email.toLowerCase(), name: body.name || body.email.split('@')[0], role: body.role === 'admin' ? 'admin' : 'evaluator', status: 'active', password_hash: hashPassword(body.password), created_at: new Date() };
       await db.collection('users').insertOne(u);
       return json({ user: { id: u.id, email: u.email, name: u.name, role: u.role, status: u.status } });
     }
