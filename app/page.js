@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription } from '@/components/ui/dialog';
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -491,6 +492,7 @@ function EvaluatorsList({ onBack, onSwitch }) {
   const [stats, setStats] = useState({});
   const [inviteOpen, setInviteOpen] = useState(false);
   const [resetPwUser, setResetPwUser] = useState(null);
+  const [deleteUser, setDeleteUser] = useState(null);
   async function load() {
     try {
       const { users } = await api('/users');
@@ -505,6 +507,16 @@ function EvaluatorsList({ onBack, onSwitch }) {
     try {
       await api(`/users/${userId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: newRole }) });
       toast.success('Role updated');
+      load();
+    } catch (e) { toast.error(e.message); }
+  }
+
+  async function confirmDelete() {
+    if (!deleteUser) return;
+    try {
+      await api(`/users/${deleteUser.id}`, { method: 'DELETE' });
+      toast.success(`Deleted ${deleteUser.email}`);
+      setDeleteUser(null);
       load();
     } catch (e) { toast.error(e.message); }
   }
@@ -559,6 +571,7 @@ function EvaluatorsList({ onBack, onSwitch }) {
                     <td className="p-3 text-right space-x-1.5">
                       <Button size="sm" variant="outline" onClick={() => setResetPwUser(u)}>Reset password</Button>
                       <Button size="sm" variant="outline" onClick={() => onSwitch(u.id)}>Login as</Button>
+                      <Button size="sm" variant="outline" className="text-red-600 hover:text-red-700" onClick={() => setDeleteUser(u)}><Trash2 className="w-3.5 h-3.5" /></Button>
                     </td>
                   </tr>
                 );
@@ -570,6 +583,18 @@ function EvaluatorsList({ onBack, onSwitch }) {
       </Card>
       <InviteDialog open={inviteOpen} onOpenChange={setInviteOpen} onCreated={() => { setInviteOpen(false); load(); }} />
       <ResetPasswordDialog user={resetPwUser} onOpenChange={(v) => !v && setResetPwUser(null)} onDone={() => setResetPwUser(null)} />
+      <AlertDialog open={!!deleteUser} onOpenChange={(v) => !v && setDeleteUser(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {deleteUser?.email}?</AlertDialogTitle>
+            <AlertDialogDescription>This removes their account and login. It doesn&apos;t delete their past evaluations or QA history. This can&apos;t be undone.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction className="bg-red-600 hover:bg-red-700" onClick={confirmDelete}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
