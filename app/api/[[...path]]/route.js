@@ -15,10 +15,9 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 300; // large zip uploads + Claude labeling can take time
 export const config = { api: { bodyParser: { sizeLimit: '50mb' } } }; // Note: honored by Pages Router. For App Router large uploads, use client-direct Blob upload — see DEPLOYMENT.md
 
-// TEMP FLAG: AI review pass is hidden in the UI for now, so evaluations shouldn't
-// be blocked waiting on it. Flip to true when the AI review tab comes back.
-// (Frontend has a matching flag in app/page.js — AI_REVIEW_ENABLED)
-const AI_REVIEW_ENABLED = false;
+// Whether evaluators need to review AI-generated metrics, and whether Industry
+// Metrics apply, are now captured per-campaign at upload time (campaigns.needs_ai_review
+// / campaigns.needs_industry_review) rather than as a single global switch here.
 
 function json(data, status = 200) {
   return NextResponse.json(data, { status });
@@ -443,15 +442,30 @@ export async function POST(request) {
       }
     }
 
+    if (p[0] === 'campaigns' && p[1] && p[2] === 'review-flags') {
+      const err = requireAdmin(user); if (err) return err;
+      const body = await request.json();
+      const db = await getDb();
+      const updates = {};
+      if (typeof body.needs_ai_review === 'boolean') updates.needs_ai_review = body.needs_ai_review;
+      if (typeof body.needs_industry_review === 'boolean') updates.needs_industry_review = body.needs_industry_review;
+      if (Object.keys(updates).length === 0) return json({ error: 'no updates' }, 400);
+      await db.collection('campaigns').updateOne({ id: p[1] }, { $set: updates });
+      const c = await db.collection('campaigns').findOne({ id: p[1] });
+      return json({ campaign: { ...c, _id: undefined } });
+    }
+
     if (p[0] === 'campaigns' && !p[1]) {
       const err = requireAdmin(user); if (err) return err;
       // Accept either legacy multipart (small zips) OR new JSON with zip_url (client-direct upload).
       const ct = request.headers.get('content-type') || '';
-      let name, agent_name, vertical, agent_prompt, zipBuf, zipBlobUrl;
+      let name, agent_name, vertical, agent_prompt, zipBuf, zipBlobUrl, needs_ai_review, needs_industry_review;
       if (ct.includes('application/json')) {
         const body = await request.json();
         name = body.name; agent_name = body.agent_name; vertical = body.vertical || '';
         agent_prompt = body.agent_prompt || '';
+        needs_ai_review = !!body.needs_ai_review;
+        needs_industry_review = !!body.needs_industry_review;
         zipBlobUrl = body.zip_url;
         if (!zipBlobUrl) return json({ error: 'zip_url required' }, 400);
         const r = await fetch(zipBlobUrl);
@@ -461,6 +475,8 @@ export async function POST(request) {
         const form = await request.formData();
         name = form.get('name'); agent_name = form.get('agent_name'); vertical = form.get('vertical') || '';
         agent_prompt = form.get('agent_prompt') || '';
+        needs_ai_review = form.get('needs_ai_review') === 'true';
+        needs_industry_review = form.get('needs_industry_review') === 'true';
         const promptFile = form.get('agent_prompt_file');
         const zipFile = form.get('zip');
         if (promptFile && promptFile instanceof File && promptFile.size > 0) agent_prompt = await promptFile.text();
@@ -471,7 +487,7 @@ export async function POST(request) {
       if (!agent_prompt) return json({ error: 'agent_prompt required' }, 400);
 
       const db = await getDb();
-      const campaign = { id: uuidv4(), name: String(name), agent_name: String(agent_name), agent_prompt: String(agent_prompt), vertical: String(vertical), jtbd_summary: '', created_by: user.id, status: 'active', created_at: new Date() };
+      const campaign = { id: uuidv4(), name: String(name), agent_name: String(agent_name), agent_prompt: String(agent_prompt), vertical: String(vertical), jtbd_summary: '', needs_ai_review, needs_industry_review, created_by: user.id, status: 'active', created_at: new Date() };
       await db.collection('campaigns').insertOne(campaign);
 
       // Extract ZIP fully in memory. NO local filesystem writes anywhere.
@@ -546,7 +562,9 @@ export async function POST(request) {
       if (!job || (user.role !== 'admin' && job.evaluator_id !== user.id)) return json({ error: 'forbidden' }, 403);
       let ev = await db.collection('evaluations').findOne({ call_id, job_id, evaluator_id: job.evaluator_id });
       if (!ev) {
-        ev = { id: uuidv4(), call_id, job_id, evaluator_id: job.evaluator_id, status: 'in_progress', ai_review_complete: !AI_REVIEW_ENABLED, human_metrics_complete: false, failure_events_complete: false, started_at: new Date(), locked_at: null };
+        const call = await db.collection('calls').findOne({ id: call_id });
+        const campaign = call ? await db.collection('campaigns').findOne({ id: call.campaign_id }) : null;
+        ev = { id: uuidv4(), call_id, job_id, evaluator_id: job.evaluator_id, status: 'in_progress', ai_review_complete: !campaign?.needs_ai_review, human_metrics_complete: false, failure_events_complete: false, started_at: new Date(), locked_at: null };
         await db.collection('evaluations').insertOne(ev);
       }
       return json({ evaluation: { ...ev, _id: undefined } });
@@ -639,9 +657,31 @@ export async function POST(request) {
       const ev = await db.collection('evaluations').findOne({ id: p[1] });
       if (!ev) return json({ error: 'not found' }, 404);
       if (user.role !== 'admin' && ev.evaluator_id !== user.id) return json({ error: 'forbidden' }, 403);
-      if ((AI_REVIEW_ENABLED && !ev.ai_review_complete) || !ev.human_metrics_complete || !ev.failure_events_complete) return json({ error: 'not all passes complete' }, 400);
+      // Re-check the AI-review requirement fresh (rather than trusting ev.ai_review_complete,
+      // which was only a snapshot taken when the evaluation started) — the campaign's
+      // needs_ai_review flag can be toggled at any time, even mid-evaluation.
+      const call = await db.collection('calls').findOne({ id: ev.call_id });
+      const campaign = call ? await db.collection('campaigns').findOne({ id: call.campaign_id }) : null;
+      let aiReviewOk = true;
+      if (campaign?.needs_ai_review) {
+        const remaining = await db.collection('ailabels').countDocuments({ call_id: ev.call_id, evaluator_verdict: null });
+        aiReviewOk = remaining === 0;
+      }
+      if (!aiReviewOk || !ev.human_metrics_complete || !ev.failure_events_complete) return json({ error: 'not all passes complete' }, 400);
       const timeSpent = ev.started_at ? Math.round((Date.now() - new Date(ev.started_at).getTime()) / 1000) : 0;
-      await db.collection('evaluations').updateOne({ id: ev.id }, { $set: { status: 'locked', locked_at: new Date(), time_spent_sec: timeSpent } });
+      await db.collection('evaluations').updateOne({ id: ev.id }, { $set: { status: 'locked', locked_at: new Date(), time_spent_sec: timeSpent, ai_review_complete: aiReviewOk } });
+      return json({ ok: true });
+    }
+
+    if (p[0] === 'evaluations' && p[1] && p[2] === 'unlock') {
+      const err = requireAdmin(user); if (err) return err;
+      const db = await getDb();
+      const ev = await db.collection('evaluations').findOne({ id: p[1] });
+      if (!ev) return json({ error: 'not found' }, 404);
+      // Unlocking never touches human answers or failure events — those are separate
+      // rows keyed by evaluation id and are untouched by this. It just reopens the call
+      // for editing (e.g. so a newly-required AI review pass can be completed).
+      await db.collection('evaluations').updateOne({ id: ev.id }, { $set: { status: 'in_progress', locked_at: null } });
       return json({ ok: true });
     }
 
