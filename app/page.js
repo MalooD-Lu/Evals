@@ -15,9 +15,8 @@ import { Progress } from '@/components/ui/progress';
 import { toast } from 'sonner';
 import { Loader2, Upload, LogOut, Check, X, ChevronRight, Users, LayoutDashboard, ListChecks, Headphones, FileAudio, Sparkles, ArrowLeft, Plus, ShieldCheck, Trash2, Info } from 'lucide-react';
 
-// TEMP FLAG: AI review pass is hidden for now. Flip to true to bring the tab back.
-// (Backend has a matching flag in app/api/[[...path]]/route.js — AI_REVIEW_ENABLED)
-const AI_REVIEW_ENABLED = false;
+// Whether the AI review tab and Industry Metrics show is now decided per-campaign
+// (campaign.needs_ai_review / campaign.needs_industry_review), set at upload time.
 
 const AI_METRICS = [
   { key: 'call_outcome', label: 'Call outcome', type: 'boolean' },
@@ -246,6 +245,8 @@ function CreateCampaignDialog({ open, onOpenChange, onCreated }) {
   const [vertical, setVertical] = useState('');
   const [prompt, setPrompt] = useState('');
   const [zipFile, setZipFile] = useState(null);
+  const [needsAiReview, setNeedsAiReview] = useState('false');
+  const [needsIndustryReview, setNeedsIndustryReview] = useState('false');
   const [loading, setLoading] = useState(false);
 
   async function submit(e) {
@@ -260,9 +261,9 @@ function CreateCampaignDialog({ open, onOpenChange, onCreated }) {
         handleUploadUrl: '/api/blob/upload-token',
         contentType: 'application/zip',
       });
-      const res = await api('/campaigns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, agent_name: agentName, vertical, agent_prompt: prompt, zip_url: blob.url }) });
+      const res = await api('/campaigns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, agent_name: agentName, vertical, agent_prompt: prompt, zip_url: blob.url, needs_ai_review: needsAiReview === 'true', needs_industry_review: needsIndustryReview === 'true' }) });
       toast.success(`Campaign created · ${res.calls_created} calls · AI labeling running…`);
-      setName(''); setAgentName(''); setVertical(''); setPrompt(''); setZipFile(null);
+      setName(''); setAgentName(''); setVertical(''); setPrompt(''); setZipFile(null); setNeedsAiReview('false'); setNeedsIndustryReview('false');
       onCreated();
     } catch (e) { toast.error(e.message); } finally { setLoading(false); }
   }
@@ -282,7 +283,7 @@ function CreateCampaignDialog({ open, onOpenChange, onCreated }) {
           <div className="space-y-1.5">
             <Label>Vertical (optional)</Label>
             <Select value={vertical} onValueChange={setVertical}>
-              <SelectTrigger><SelectValue placeholder="None (skip industry metrics)" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder="None" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="debt_collection">Debt collection</SelectItem>
                 <SelectItem value="recruitment">Recruitment</SelectItem>
@@ -290,6 +291,24 @@ function CreateCampaignDialog({ open, onOpenChange, onCreated }) {
                 <SelectItem value="healthcare">Healthcare</SelectItem>
               </SelectContent>
             </Select>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label>Evaluators review AI metrics?</Label>
+              <Select value={needsAiReview} onValueChange={setNeedsAiReview}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="false">No</SelectItem><SelectItem value="true">Yes</SelectItem></SelectContent>
+              </Select>
+              <div className="text-xs text-muted-foreground">You can turn this on for these calls later — click No for now if unsure.</div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Industry metrics needed?</Label>
+              <Select value={needsIndustryReview} onValueChange={setNeedsIndustryReview}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="false">No</SelectItem><SelectItem value="true">Yes</SelectItem></SelectContent>
+              </Select>
+              <div className="text-xs text-muted-foreground">Regulation/compliance metrics for this vertical. Can also be set later.</div>
+            </div>
           </div>
           <div className="space-y-1.5">
             <Label>Agent system prompt</Label>
@@ -327,6 +346,14 @@ function AdminCampaignDetail({ campaignId, onBack, onOpenCall }) {
     const s = new Set(selected); s.has(id) ? s.delete(id) : s.add(id); setSelected(s);
   }
 
+  async function toggleFlag(field, current) {
+    try {
+      await api(`/campaigns/${campaignId}/review-flags`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [field]: !current }) });
+      toast.success('Updated');
+      load();
+    } catch (e) { toast.error(e.message); }
+  }
+
   if (loading && !data) return <div className="text-center py-16 text-muted-foreground"><Loader2 className="w-4 h-4 animate-spin inline mr-2" />Loading…</div>;
   if (!data) return null;
   const { campaign, calls } = data;
@@ -340,6 +367,24 @@ function AdminCampaignDetail({ campaignId, onBack, onOpenCall }) {
           <div className="text-sm text-muted-foreground mt-1">
             <span className="font-medium">{campaign.agent_name}</span>
             {campaign.vertical && <> · <Badge variant="secondary">{campaign.vertical}</Badge></>}
+          </div>
+          <div className="flex gap-2 mt-2">
+            <Badge
+              variant={campaign.needs_ai_review ? 'default' : 'outline'}
+              className="cursor-pointer"
+              onClick={() => toggleFlag('needs_ai_review', campaign.needs_ai_review)}
+              title="Click to toggle whether evaluators review AI-generated metrics for this campaign"
+            >
+              AI review: {campaign.needs_ai_review ? 'On' : 'Off'}
+            </Badge>
+            <Badge
+              variant={campaign.needs_industry_review ? 'default' : 'outline'}
+              className="cursor-pointer"
+              onClick={() => toggleFlag('needs_industry_review', campaign.needs_industry_review)}
+              title="Click to toggle whether Industry Metrics apply to this campaign"
+            >
+              Industry metrics: {campaign.needs_industry_review ? 'On' : 'Off'}
+            </Badge>
           </div>
           {campaign.jtbd_summary && <div className="mt-2 text-sm bg-blue-50 border border-blue-100 text-blue-900 rounded-md p-3 max-w-2xl"><Sparkles className="w-3.5 h-3.5 inline mr-1.5" />{campaign.jtbd_summary}</div>}
         </div>
@@ -759,7 +804,7 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
   const [ailabels, setAilabels] = useState([]);
   const [humanAnswers, setHumanAnswers] = useState({});
   const [failureEvents, setFailureEvents] = useState([]);
-  const [tab, setTab] = useState(AI_REVIEW_ENABLED ? 'ai' : 'human');
+  const [tab, setTab] = useState('human');
   const [showPrompt, setShowPrompt] = useState(false);
   const [showFailure, setShowFailure] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -807,6 +852,9 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
   async function lockCall() {
     try { await api(`/evaluations/${evaluation.id}/lock`, { method: 'POST' }); toast.success('Locked!'); onNext?.(); } catch (e) { toast.error(e.message); }
   }
+  async function unlockCall() {
+    try { await api(`/evaluations/${evaluation.id}/unlock`, { method: 'POST' }); toast.success('Unlocked — the evaluator can edit this call again.'); loadAll(); } catch (e) { toast.error(e.message); }
+  }
   async function qaHumanAnswer(answerId, verdict) {
     try { await api('/qa/human-answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer_id: answerId, verdict }) }); toast.success('QA saved'); loadAll(); } catch (e) { toast.error(e.message); }
   }
@@ -817,8 +865,9 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
   if (loading || !callData) return <div className="text-muted-foreground py-16 text-center"><Loader2 className="w-4 h-4 animate-spin inline mr-2" />Loading call…</div>;
   const { call, campaign, transcript } = callData;
   const locked = evaluation?.status === 'locked';
-  const showIndustry = !!campaign?.vertical;
-  const allComplete = (AI_REVIEW_ENABLED ? evaluation?.ai_review_complete : true) && evaluation?.human_metrics_complete && evaluation?.failure_events_complete;
+  const showIndustry = !!campaign?.needs_industry_review;
+  const showAiReview = !!campaign?.needs_ai_review;
+  const allComplete = (showAiReview ? evaluation?.ai_review_complete : true) && evaluation?.human_metrics_complete && evaluation?.failure_events_complete;
 
   return (
     <div className="space-y-4">
@@ -828,6 +877,7 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
           <Button variant="outline" size="sm" onClick={() => setShowPrompt(true)}><Info className="w-3.5 h-3.5 mr-1.5" />View prompt</Button>
           {!isAdmin && !locked && evaluation && <Button size="sm" disabled={!allComplete} onClick={lockCall}><ShieldCheck className="w-3.5 h-3.5 mr-1.5" />Lock and next</Button>}
           {locked && <Badge className="bg-blue-100 text-blue-800">Locked</Badge>}
+          {locked && isAdmin && evaluation && <Button variant="outline" size="sm" onClick={unlockCall}>Unlock for editing</Button>}
         </div>
       </div>
 
@@ -864,7 +914,7 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
                 <CardTitle className="text-sm">Evaluation</CardTitle>
                 {evaluation && (
                   <div className="flex gap-1">
-                    {AI_REVIEW_ENABLED && <Badge variant={evaluation.ai_review_complete ? 'default' : 'outline'} className="text-[10px]">AI {evaluation.ai_review_complete ? '✓' : ''}</Badge>}
+                    {showAiReview && <Badge variant={evaluation.ai_review_complete ? 'default' : 'outline'} className="text-[10px]">AI {evaluation.ai_review_complete ? '✓' : ''}</Badge>}
                     <Badge variant={evaluation.human_metrics_complete ? 'default' : 'outline'} className="text-[10px]">Human {evaluation.human_metrics_complete ? '✓' : ''}</Badge>
                     <Badge variant={evaluation.failure_events_complete ? 'default' : 'outline'} className="text-[10px]">Failures {evaluation.failure_events_complete ? '✓' : ''}</Badge>
                   </div>
@@ -873,12 +923,12 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
             </CardHeader>
             <CardContent>
               <Tabs value={tab} onValueChange={setTab}>
-                <TabsList className={`grid w-full ${AI_REVIEW_ENABLED ? 'grid-cols-3' : 'grid-cols-2'}`}>
-                  {AI_REVIEW_ENABLED && <TabsTrigger value="ai">AI review</TabsTrigger>}
+                <TabsList className={`grid w-full ${showAiReview ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                  {showAiReview && <TabsTrigger value="ai">AI review</TabsTrigger>}
                   <TabsTrigger value="human">Human</TabsTrigger>
                   <TabsTrigger value="failures">Failures</TabsTrigger>
                 </TabsList>
-                {AI_REVIEW_ENABLED && (
+                {showAiReview && (
                 <TabsContent value="ai" className="space-y-2 max-h-[500px] overflow-auto pr-1">
                   {ailabels.length === 0 && <div className="text-sm text-muted-foreground p-4 text-center">Not yet labeled</div>}
                   {AI_METRICS.map(m => {
