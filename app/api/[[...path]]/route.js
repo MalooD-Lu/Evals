@@ -494,6 +494,10 @@ export async function POST(request) {
       const archive = new unzipper(zipBuf);
       const entries = archive.getEntries();
 
+      const AUDIO_EXT_MIME = {
+        '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'audio/mp4',
+        '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.flac': 'audio/flac',
+      };
       const callMap = {};
       for (const entry of entries) {
         if (entry.isDirectory) continue;
@@ -503,21 +507,26 @@ export async function POST(request) {
         const folder = parts[0];
         const fname = parts[parts.length - 1].toLowerCase();
         if (!callMap[folder]) callMap[folder] = {};
-        if (fname.endsWith('.mp3') || fname.endsWith('.wav')) callMap[folder].audio = entry;
-        else if (fname === 'transcript.txt') callMap[folder].transcript = entry;
+        const ext = Object.keys(AUDIO_EXT_MIME).find(e => fname.endsWith(e));
+        // Accept any single .txt file as the transcript, not just an exact "transcript.txt" match —
+        // some exports name it differently per call.
+        if (ext) callMap[folder].audio = entry;
+        else if (fname.endsWith('.txt')) callMap[folder].transcript = entry;
       }
 
       const createdCalls = [];
+      const skippedFolders = [];
       for (const [folder, files] of Object.entries(callMap)) {
-        if (!files.audio || !files.transcript) continue;
+        if (!files.audio || !files.transcript) { skippedFolders.push(folder); continue; }
         const callId = uuidv4();
-        const audioExt = files.audio.entryName.toLowerCase().endsWith('.wav') ? '.wav' : '.mp3';
+        const audioFname = files.audio.entryName.toLowerCase();
+        const audioExt = Object.keys(AUDIO_EXT_MIME).find(e => audioFname.endsWith(e)) || '.mp3';
         // In-memory extraction to Buffer, then upload straight to Vercel Blob.
         const audioBuf = files.audio.getData();
         const transBuf = files.transcript.getData();
         const audioKey = `campaigns/${campaign.id}/${callId}${audioExt}`;
         const transKey = `campaigns/${campaign.id}/${callId}.txt`;
-        const audio_url = await uploadBuffer(audioKey, audioBuf, audioExt === '.wav' ? 'audio/wav' : 'audio/mpeg');
+        const audio_url = await uploadBuffer(audioKey, audioBuf, AUDIO_EXT_MIME[audioExt] || 'audio/mpeg');
         const transcript_url = await uploadBuffer(transKey, transBuf, 'text/plain; charset=utf-8');
         const call = { id: callId, campaign_id: campaign.id, external_id: folder, audio_url, transcript_url, upload_status: 'pending', created_at: new Date() };
         await db.collection('calls').insertOne(call);
@@ -530,7 +539,12 @@ export async function POST(request) {
         if (jtbd) await db.collection('campaigns').updateOne({ id: campaign.id }, { $set: { jtbd_summary: jtbd } });
       } catch (e) { console.error('JTBD err', e); }
 
-      return json({ campaign: { ...campaign, _id: undefined }, calls_created: createdCalls.length });
+      // Surface it loudly if folders were found but couldn't be turned into calls —
+      // this used to fail completely silently (campaign created, 0 calls, no explanation).
+      const warning = skippedFolders.length > 0
+        ? `${skippedFolders.length} folder(s) were found in the zip but skipped — each folder needs exactly one audio file (.mp3/.wav/.mp4/.m4a/.aac/.ogg/.flac) and one .txt transcript file. Skipped: ${skippedFolders.slice(0, 5).join(', ')}${skippedFolders.length > 5 ? '…' : ''}`
+        : null;
+      return json({ campaign: { ...campaign, _id: undefined }, calls_created: createdCalls.length, folders_found: Object.keys(callMap).length, warning });
     }
 
     if (p[0] === 'jobs' && !p[1]) {
