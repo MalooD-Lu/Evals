@@ -262,7 +262,13 @@ function CreateCampaignDialog({ open, onOpenChange, onCreated }) {
         contentType: 'application/zip',
       });
       const res = await api('/campaigns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, agent_name: agentName, vertical, agent_prompt: prompt, zip_url: blob.url, needs_ai_review: needsAiReview === 'true', needs_industry_review: needsIndustryReview === 'true' }) });
-      toast.success(`Campaign created · ${res.calls_created} calls · AI labeling running…`);
+      if (res.calls_created === 0) {
+        toast.error(`Campaign created, but 0 of ${res.folders_found ?? 0} folders in the zip could be turned into calls. ${res.warning || 'Check that each folder has one audio file and one .txt transcript.'}`, { duration: 15000 });
+      } else if (res.warning) {
+        toast.warning(`Campaign created · ${res.calls_created} of ${res.folders_found} calls · ${res.warning}`, { duration: 12000 });
+      } else {
+        toast.success(`Campaign created · ${res.calls_created} calls · AI labeling running…`);
+      }
       setName(''); setAgentName(''); setVertical(''); setPrompt(''); setZipFile(null); setNeedsAiReview('false'); setNeedsIndustryReview('false');
       onCreated();
     } catch (e) { toast.error(e.message); } finally { setLoading(false); }
@@ -273,7 +279,7 @@ function CreateCampaignDialog({ open, onOpenChange, onCreated }) {
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>New campaign</DialogTitle>
-          <DialogDescription>Zip must contain one subfolder per call, each with audio.mp3 (or .wav) and transcript.txt</DialogDescription>
+          <DialogDescription>Zip must contain one subfolder per call, each with an audio file (.mp3/.wav/.mp4/.m4a/.aac/.ogg) and a .txt transcript</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
@@ -317,7 +323,7 @@ function CreateCampaignDialog({ open, onOpenChange, onCreated }) {
           <div className="space-y-1.5">
             <Label>Calls zip file</Label>
             <Input required type="file" accept=".zip" onChange={e => setZipFile(e.target.files?.[0] || null)} />
-            <div className="text-xs text-muted-foreground">Each subfolder = one call. Files: audio.mp3 (or .wav) + transcript.txt</div>
+            <div className="text-xs text-muted-foreground">Each subfolder = one call. Files: any audio file (.mp3/.wav/.mp4/.m4a/.aac/.ogg) + any .txt transcript</div>
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
