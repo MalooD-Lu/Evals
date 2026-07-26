@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/cron/label",
-      "schedule": "* * * * *"
+      "schedule": "*/5 * * * *"
     }
   ],
   "functions": {
