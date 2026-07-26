@@ -144,7 +144,7 @@ export async function GET(request) {
       }
 
       // Cron secret
-      checks.cron = { ok: !!process.env.CRON_SECRET, configured: !!process.env.CRON_SECRET, endpoint: '/api/cron/label', schedule: '* * * * *' };
+      checks.cron = { ok: !!process.env.CRON_SECRET, configured: !!process.env.CRON_SECRET, endpoint: '/api/cron/label', schedule: '*/5 * * * *' };
 
       const allOk = Object.values(checks).every(c => c.ok);
       return json({ ok: allOk, status: allOk ? 'healthy' : 'degraded', checks, deep }, allOk ? 200 : 503);
@@ -310,13 +310,22 @@ export async function GET(request) {
         return json({ error: 'unauthorized' }, 401);
       }
       const db = await getDb();
-      // Take a small batch to stay within function timeout budget
-      const batchSize = Number(process.env.LABEL_BATCH_SIZE || 3);
-      const pending = await db.collection('calls').find({ upload_status: 'pending' }).limit(batchSize).toArray();
+      // Cron now runs every 5 min instead of every 1 min (see vercel.json) — each wake keeps
+      // the Neon compute awake, so fewer, less-frequent wakes let it actually scale to zero
+      // between runs. To compensate, each wake works through as much of the backlog as it
+      // safely can within the function's time budget, instead of a tiny fixed batch of 3.
+      const TIME_BUDGET_MS = 4 * 60 * 1000; // leave ~1 min headroom under maxDuration: 300
+      const CHUNK_SIZE = Number(process.env.LABEL_BATCH_SIZE || 5);
+      const startedAt = Date.now();
       const results = [];
-      for (const c of pending) {
-        try { await runAILabeling(c.id); results.push({ id: c.id, ok: true }); }
-        catch (e) { results.push({ id: c.id, ok: false, error: String(e).slice(0, 200) }); }
+      while (Date.now() - startedAt < TIME_BUDGET_MS) {
+        const chunk = await db.collection('calls').find({ upload_status: 'pending' }).limit(CHUNK_SIZE).toArray();
+        if (chunk.length === 0) break; // backlog cleared — stop early, no point burning more compute
+        for (const c of chunk) {
+          if (Date.now() - startedAt >= TIME_BUDGET_MS) break;
+          try { await runAILabeling(c.id); results.push({ id: c.id, ok: true }); }
+          catch (e) { results.push({ id: c.id, ok: false, error: String(e).slice(0, 200) }); }
+        }
       }
       return json({ processed: results.length, results });
     }
