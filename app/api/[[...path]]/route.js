@@ -243,6 +243,95 @@ export async function GET(request) {
       return json({ ai: aiDist, human: humanDist, failures_by_type: failuresByType, total_failures: fails.length, total_calls: calls.length });
     }
 
+    if (p[0] === 'campaigns' && p[1] && p[2] === 'export') {
+      const err = requireAdmin(user); if (err) return err;
+      const XLSX = await import('xlsx');
+      const db = await getDb();
+      const campaign = await db.collection('campaigns').findOne({ id: p[1] });
+      if (!campaign) return json({ error: 'not found' }, 404);
+      const calls = await db.collection('calls').find({ campaign_id: p[1] }).sort({ created_at: 1 }).toArray();
+      const callIds = calls.map(c => c.id);
+      const ailabels = callIds.length ? await db.collection('ailabels').find({ call_id: { $in: callIds } }).toArray() : [];
+      const humans = callIds.length ? await db.collection('humananswers').find({ call_id: { $in: callIds } }).toArray() : [];
+      const fails = callIds.length ? await db.collection('failureevents').find({ call_id: { $in: callIds } }).toArray() : [];
+      const evaluations = callIds.length ? await db.collection('evaluations').find({ call_id: { $in: callIds } }).toArray() : [];
+      const jobcalls = callIds.length ? await db.collection('jobcalls').find({ call_id: { $in: callIds } }).toArray() : [];
+      const jobIds = [...new Set(jobcalls.map(jc => jc.job_id))];
+      const jobs = jobIds.length ? await db.collection('jobs').find({ id: { $in: jobIds } }).toArray() : [];
+      const evaluatorIds = [...new Set(jobs.map(j => j.evaluator_id))];
+      const evaluators = evaluatorIds.length ? await db.collection('users').find({ id: { $in: evaluatorIds } }).toArray() : [];
+
+      // ---- Sheet 1: one row per call — human/industry metrics + AI verdicts, flattened ----
+      const callRows = calls.map(call => {
+        const jc = jobcalls.find(x => x.call_id === call.id);
+        const job = jc ? jobs.find(j => j.id === jc.job_id) : null;
+        const evaluator = job ? evaluators.find(e => e.id === job.evaluator_id) : null;
+        const ev = evaluations.find(e => e.call_id === call.id);
+        const row = {
+          call_id: call.external_id,
+          labeling_status: call.upload_status,
+          assigned_to: evaluator ? `${evaluator.name} <${evaluator.email}>` : '',
+          evaluation_status: ev?.status || 'not started',
+          time_spent_sec: ev?.time_spent_sec ?? '',
+        };
+        for (const m of HUMAN_METRICS) {
+          const a = humans.find(h => h.call_id === call.id && h.metric_name === m.key);
+          row[`human_${m.key}`] = a ? a.value : '';
+        }
+        if (campaign.needs_industry_review) {
+          for (const m of INDUSTRY_METRICS) {
+            const a = humans.find(h => h.call_id === call.id && h.metric_name === m.key);
+            row[`industry_${m.key}`] = a ? a.value : '';
+          }
+        }
+        if (campaign.needs_ai_review) {
+          for (const m of AI_METRICS) {
+            const a = ailabels.find(l => l.call_id === call.id && l.metric_name === m.key);
+            row[`ai_${m.key}_value`] = a ? a.ai_value : '';
+            row[`ai_${m.key}_verdict`] = a?.evaluator_verdict || '';
+          }
+        }
+        row.failure_count = fails.filter(f => f.call_id === call.id).length;
+        return row;
+      });
+
+      // ---- Sheet 2: one row per failure event — every field the evaluator filled in ----
+      const failureRows = fails.map(f => {
+        const call = calls.find(c => c.id === f.call_id);
+        return {
+          call_id: call?.external_id || f.call_id,
+          failure_event_id: f.failure_event_id,
+          root_failure_type: f.root_failure_type,
+          root_failure_subtype: f.root_failure_subtype,
+          root_failure_turn: f.root_failure_turn,
+          cascade_depth: f.cascade_depth,
+          cascade_turn_ids: f.cascade_turn_ids,
+          caller_triggered: f.caller_triggered ? 'Yes' : 'No',
+          recovery_attempted: f.recovery_attempted ? 'Yes' : 'No',
+          recovery_type: f.recovery_type || '',
+          recovery_outcome: f.recovery_outcome || '',
+          failure_surfaced_to_caller: f.failure_surfaced_to_caller ? 'Yes' : 'No',
+          caller_sentiment_shift: f.caller_sentiment_shift || '',
+          policy_gap_or_violation: f.policy_gap_or_violation || '',
+          annotator_confidence: f.annotator_confidence || '',
+          vertical_context: f.vertical_context || '',
+        };
+      });
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(callRows), 'Calls');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(failureRows), 'Failures');
+      const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+      const safeName = (campaign.name || 'campaign').replace(/[^a-z0-9_-]+/gi, '_');
+      return new NextResponse(buf, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'Content-Disposition': `attachment; filename="${safeName}_export.xlsx"`,
+        },
+      });
+    }
+
     if (p[0] === 'jobs' && !p[1]) {
       const err = requireAuth(user); if (err) return err;
       const db = await getDb();
