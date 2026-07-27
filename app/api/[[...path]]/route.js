@@ -171,6 +171,32 @@ export async function GET(request) {
       }
       return json({ evaluators: results });
     }
+    if (p[0] === 'failures' && p[1] === 'overview') {
+      const err = requireAdmin(user); if (err) return err;
+      const db = await getDb();
+      const fails = await db.collection('failureevents').find({}).toArray();
+      const total_failures = fails.length;
+      const byCall = {};
+      fails.forEach(f => { byCall[f.call_id] = (byCall[f.call_id] || 0) + 1; });
+      const callIds = Object.keys(byCall);
+      const calls = callIds.length ? await db.collection('calls').find({ id: { $in: callIds } }).toArray() : [];
+      const campaignIds = [...new Set(calls.map(c => c.campaign_id))];
+      const campaigns = campaignIds.length ? await db.collection('campaigns').find({ id: { $in: campaignIds } }).toArray() : [];
+      const evaluations = callIds.length ? await db.collection('evaluations').find({ call_id: { $in: callIds } }).toArray() : [];
+      const rows = calls.map(c => {
+        const campaign = campaigns.find(cp => cp.id === c.campaign_id);
+        const ev = evaluations.find(e => e.call_id === c.id);
+        return {
+          call_id: c.id,
+          external_id: c.external_id,
+          campaign_id: c.campaign_id,
+          campaign_name: campaign?.name || '—',
+          failure_count: byCall[c.id],
+          evaluation_id: ev?.id || null,
+        };
+      }).sort((a, b) => b.failure_count - a.failure_count);
+      return json({ total_failures, calls: rows });
+    }
     if (p[0] === 'campaigns' && !p[1]) {
       const err = requireAdmin(user); if (err) return err;
       const db = await getDb();
@@ -291,7 +317,9 @@ export async function GET(request) {
             row[`ai_${m.key}_verdict`] = a?.evaluator_verdict || '';
           }
         }
-        row.failure_count = fails.filter(f => f.call_id === call.id).length;
+        const callFailures = fails.filter(f => f.call_id === call.id);
+        row.failure_count = callFailures.length;
+        row.failure_summary = callFailures.map(f => `${f.root_failure_type} / ${f.root_failure_subtype} (turn ${f.root_failure_turn})`).join('; ');
         return row;
       });
 
