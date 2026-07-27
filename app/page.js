@@ -149,17 +149,18 @@ function Shell({ user, onLogout, children, nav }) {
 }
 
 // ---------- Admin: Campaigns ----------
-function AdminHome({ onOpenCampaign, onOpenEvaluators, onOpenInsights }) {
+function AdminHome({ onOpenCampaign, onOpenEvaluators, onOpenInsights, onOpenFailures }) {
   const [campaigns, setCampaigns] = useState([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
+  const [totalFailures, setTotalFailures] = useState(null);
 
   async function load() {
     setLoading(true);
     try { const { campaigns } = await api('/campaigns'); setCampaigns(campaigns); }
     catch (e) { toast.error(e.message); } finally { setLoading(false); }
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); api('/failures/overview').then(d => setTotalFailures(d.total_failures)).catch(() => {}); }, []);
 
   const totalCalls = campaigns.reduce((s, c) => s + c.total_calls, 0);
   const totalEval = campaigns.reduce((s, c) => s + c.evaluated_calls, 0);
@@ -177,11 +178,12 @@ function AdminHome({ onOpenCampaign, onOpenEvaluators, onOpenInsights }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-5 gap-4">
         <StatCard label="Total campaigns" value={campaigns.length} icon={<LayoutDashboard className="w-4 h-4" />} />
         <StatCard label="Total calls" value={totalCalls} icon={<FileAudio className="w-4 h-4" />} />
         <StatCard label="Evaluations locked" value={totalEval} icon={<ShieldCheck className="w-4 h-4" />} />
         <StatCard label="Processing" value={campaigns.reduce((s, c) => s + c.processing_calls, 0)} icon={<Loader2 className="w-4 h-4" />} />
+        <StatCard label="Total failures" value={totalFailures ?? '—'} icon={<X className="w-4 h-4" />} onClick={onOpenFailures} />
       </div>
 
       <Card>
@@ -226,15 +228,16 @@ function AdminHome({ onOpenCampaign, onOpenEvaluators, onOpenInsights }) {
   );
 }
 
-function StatCard({ label, value, icon }) {
+function StatCard({ label, value, icon, onClick }) {
   return (
-    <Card>
+    <Card className={onClick ? 'cursor-pointer hover:shadow-md hover:border-slate-300 transition' : ''} onClick={onClick}>
       <CardContent className="p-4">
         <div className="flex items-center justify-between mb-1">
           <div className="text-xs uppercase tracking-wide text-muted-foreground">{label}</div>
           <div className="text-muted-foreground">{icon}</div>
         </div>
         <div className="text-2xl font-bold">{value}</div>
+        {onClick && <div className="text-[10px] text-blue-600 mt-0.5">Click to view →</div>}
       </CardContent>
     </Card>
   );
@@ -650,6 +653,55 @@ function EvaluatorsList({ onBack, onSwitch }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  );
+}
+
+// ---------- Failures Overview (all campaigns) ----------
+function FailuresOverview({ onBack, onOpenCall }) {
+  const [data, setData] = useState(null);
+  useEffect(() => { api('/failures/overview').then(setData).catch(e => toast.error(e.message)); }, []);
+
+  if (!data) return <div className="text-muted-foreground"><Loader2 className="w-4 h-4 inline animate-spin mr-2" />Loading…</div>;
+
+  return (
+    <div className="space-y-4">
+      <Button variant="ghost" size="sm" onClick={onBack}><ArrowLeft className="w-4 h-4 mr-1.5" />Back</Button>
+      <div>
+        <h1 className="text-2xl font-bold">Failures across all campaigns</h1>
+        <p className="text-sm text-muted-foreground">{data.total_failures} failure event{data.total_failures === 1 ? '' : 's'} logged across {data.calls.length} call{data.calls.length === 1 ? '' : 's'}. Click a call to open it.</p>
+      </div>
+      <Card>
+        <CardContent className="p-0">
+          {data.calls.length === 0 ? (
+            <div className="p-12 text-center text-muted-foreground">
+              <Check className="w-10 h-10 mx-auto mb-3 opacity-40" />
+              No failures logged yet.
+            </div>
+          ) : (
+            <table className="w-full text-sm">
+              <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="text-left p-3 font-medium">Call ID</th>
+                  <th className="text-left p-3 font-medium">Campaign</th>
+                  <th className="text-left p-3 font-medium">Failures logged</th>
+                  <th className="p-3"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.calls.map(c => (
+                  <tr key={c.call_id} className="border-b hover:bg-slate-50 cursor-pointer" onClick={() => onOpenCall(c.call_id, c.evaluation_id)}>
+                    <td className="p-3 font-mono text-xs">{c.external_id}</td>
+                    <td className="p-3">{c.campaign_name}</td>
+                    <td className="p-3"><Badge variant="destructive">{c.failure_count}</Badge></td>
+                    <td className="p-3 text-right"><ChevronRight className="w-4 h-4 text-muted-foreground inline" /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }
@@ -1179,8 +1231,9 @@ function App() {
     if (view.name === 'campaign') content = <AdminCampaignDetail campaignId={view.id} onBack={() => setView({ name: 'home' })} onOpenCall={(cid, evalId) => setView({ name: 'call', callId: cid, evalId })} />;
     else if (view.name === 'evaluators') content = <EvaluatorsList onBack={() => setView({ name: 'home' })} onSwitch={switchTo} />;
     else if (view.name === 'insights') content = <InsightsView campaignId={view.id} onBack={() => setView({ name: 'home' })} />;
+    else if (view.name === 'failures') content = <FailuresOverview onBack={() => setView({ name: 'home' })} onOpenCall={(cid, evalId) => setView({ name: 'call', callId: cid, evalId })} />;
     else if (view.name === 'call') content = <CallWorkspace callId={view.callId} jobId={view.evalId} isAdmin onBack={() => setView({ name: 'home' })} />;
-    else content = <AdminHome onOpenCampaign={id => setView({ name: 'campaign', id })} onOpenEvaluators={() => setView({ name: 'evaluators' })} onOpenInsights={id => setView({ name: 'insights', id })} />;
+    else content = <AdminHome onOpenCampaign={id => setView({ name: 'campaign', id })} onOpenEvaluators={() => setView({ name: 'evaluators' })} onOpenInsights={id => setView({ name: 'insights', id })} onOpenFailures={() => setView({ name: 'failures' })} />;
   } else {
     if (view.name === 'call') content = <CallWorkspace callId={view.callId} jobId={view.jobId} onBack={() => setView({ name: 'home' })} onNext={() => setView({ name: 'home' })} />;
     else content = <EvaluatorHome onOpenCall={(cid, jid) => setView({ name: 'call', callId: cid, jobId: jid })} />;
