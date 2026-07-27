@@ -1228,11 +1228,15 @@ function App() {
 
   let content;
   if (user.role === 'admin') {
-    if (view.name === 'campaign') content = <AdminCampaignDetail campaignId={view.id} onBack={() => setView({ name: 'home' })} onOpenCall={(cid, evalId) => setView({ name: 'call', callId: cid, evalId })} />;
+    if (view.name === 'campaign') content = <AdminCampaignDetail campaignId={view.id} onBack={() => setView({ name: 'home' })} onOpenCall={(cid, evalId) => setView({ name: 'call', callId: cid, evalId, from: 'campaign', fromId: view.id })} />;
     else if (view.name === 'evaluators') content = <EvaluatorsList onBack={() => setView({ name: 'home' })} onSwitch={switchTo} />;
     else if (view.name === 'insights') content = <InsightsView campaignId={view.id} onBack={() => setView({ name: 'home' })} />;
-    else if (view.name === 'failures') content = <FailuresOverview onBack={() => setView({ name: 'home' })} onOpenCall={(cid, evalId) => setView({ name: 'call', callId: cid, evalId })} />;
-    else if (view.name === 'call') content = <CallWorkspace callId={view.callId} jobId={view.evalId} isAdmin onBack={() => setView({ name: 'home' })} />;
+    else if (view.name === 'failures') content = <FailuresOverview onBack={() => setView({ name: 'home' })} onOpenCall={(cid, evalId) => setView({ name: 'call', callId: cid, evalId, from: 'failures' })} />;
+    else if (view.name === 'call') content = <CallWorkspace callId={view.callId} jobId={view.evalId} isAdmin onBack={() => {
+      if (view.from === 'failures') setView({ name: 'failures' });
+      else if (view.from === 'campaign' && view.fromId) setView({ name: 'campaign', id: view.fromId });
+      else setView({ name: 'home' });
+    }} />;
     else content = <AdminHome onOpenCampaign={id => setView({ name: 'campaign', id })} onOpenEvaluators={() => setView({ name: 'evaluators' })} onOpenInsights={id => setView({ name: 'insights', id })} onOpenFailures={() => setView({ name: 'failures' })} />;
   } else {
     if (view.name === 'call') content = <CallWorkspace callId={view.callId} jobId={view.jobId} onBack={() => setView({ name: 'home' })} onNext={() => setView({ name: 'home' })} />;
