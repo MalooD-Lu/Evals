@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -13,7 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Progress } from '@/components/ui/progress';
 import { toast } from 'sonner';
-import { Loader2, Upload, LogOut, Check, X, ChevronRight, Users, LayoutDashboard, ListChecks, Headphones, FileAudio, Sparkles, ArrowLeft, Plus, ShieldCheck, Trash2, Info } from 'lucide-react';
+import { Loader2, Upload, LogOut, Check, X, ChevronRight, Users, LayoutDashboard, ListChecks, Headphones, FileAudio, Sparkles, ArrowLeft, Plus, ShieldCheck, Trash2, Info, Share2 } from 'lucide-react';
 
 // Whether the AI review tab and Industry Metrics show is now decided per-campaign
 // (campaign.needs_ai_review / campaign.needs_industry_review), set at upload time.
@@ -862,6 +863,18 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
   async function unlockCall() {
     try { await api(`/evaluations/${evaluation.id}/unlock`, { method: 'POST' }); toast.success('Unlocked — the evaluator can edit this call again.'); loadAll(); } catch (e) { toast.error(e.message); }
   }
+  async function shareCall() {
+    const params = new URLSearchParams();
+    params.set('callId', callId);
+    if (evaluation?.id) params.set('evalId', evaluation.id);
+    const url = `${window.location.origin}/?${params.toString()}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success('Link copied — share it with another admin');
+    } catch (e) {
+      toast.error('Could not copy link — your browser may be blocking clipboard access');
+    }
+  }
   async function qaHumanAnswer(answerId, verdict) {
     try { await api('/qa/human-answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer_id: answerId, verdict }) }); toast.success('QA saved'); loadAll(); } catch (e) { toast.error(e.message); }
   }
@@ -882,6 +895,7 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
         <Button variant="ghost" size="sm" onClick={onBack}><ArrowLeft className="w-4 h-4 mr-1.5" />Back</Button>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => setShowPrompt(true)}><Info className="w-3.5 h-3.5 mr-1.5" />View prompt</Button>
+          {isAdmin && <Button variant="outline" size="sm" onClick={shareCall}><Share2 className="w-3.5 h-3.5 mr-1.5" />Share call</Button>}
           {!isAdmin && !locked && evaluation && <Button size="sm" disabled={!allComplete} onClick={lockCall}><ShieldCheck className="w-3.5 h-3.5 mr-1.5" />Lock and next</Button>}
           {locked && <Badge className="bg-blue-100 text-blue-800">Locked</Badge>}
           {locked && isAdmin && evaluation && <Button variant="outline" size="sm" onClick={unlockCall}>Unlock for editing</Button>}
@@ -1114,11 +1128,39 @@ function FailureDialog({ open, onOpenChange, onCreate }) {
 
 // ---------- Root ----------
 function App() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState({ name: 'home' });
 
-  useEffect(() => { api('/auth/me').then(({ user }) => setUser(user)).catch(() => {}).finally(() => setLoading(false)); }, []);
+  useEffect(() => {
+    api('/auth/me').then(({ user }) => {
+      setUser(user);
+      // Deep link: a shared "?callId=...&evalId=..." URL drops an admin straight into that call.
+      if (user?.role === 'admin') {
+        const callId = searchParams.get('callId');
+        const evalId = searchParams.get('evalId');
+        if (callId) setView({ name: 'call', callId, evalId: evalId || undefined });
+      }
+    }).catch(() => {}).finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep the URL in sync while an admin is viewing a specific call, so the link is shareable
+  // and a refresh doesn't lose your place.
+  useEffect(() => {
+    if (!user || user.role !== 'admin') return;
+    if (view.name === 'call' && view.callId) {
+      const params = new URLSearchParams();
+      params.set('callId', view.callId);
+      if (view.evalId) params.set('evalId', view.evalId);
+      router.replace(`?${params.toString()}`, { scroll: false });
+    } else {
+      router.replace('/', { scroll: false });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, user]);
 
   async function logout() { await api('/auth/logout', { method: 'POST' }); setUser(null); setView({ name: 'home' }); }
   async function switchTo(uid) {
@@ -1144,4 +1186,10 @@ function App() {
   return <Shell user={user} onLogout={logout}>{content}</Shell>;
 }
 
-export default App;
+export default function Page() {
+  return (
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><Loader2 className="w-6 h-6 animate-spin" /></div>}>
+      <App />
+    </Suspense>
+  );
+}
