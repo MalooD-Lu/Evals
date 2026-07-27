@@ -813,6 +813,7 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
   const [tab, setTab] = useState('human');
   const [showPrompt, setShowPrompt] = useState(false);
   const [showFailure, setShowFailure] = useState(false);
+  const [viewFailure, setViewFailure] = useState(null);
   const [loading, setLoading] = useState(true);
 
   async function loadAll() {
@@ -978,9 +979,10 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
 
                 <TabsContent value="failures" className="space-y-2 max-h-[500px] overflow-auto pr-1">
                   {failureEvents.map(fe => (
-                    <div key={fe.id} className="border rounded p-2 text-xs">
+                    <div key={fe.id} className="border rounded p-2 text-xs cursor-pointer hover:bg-slate-50 hover:border-slate-300 transition" onClick={() => setViewFailure(fe)}>
                       <div className="flex items-center justify-between"><span className="font-mono">{fe.failure_event_id}</span><Badge variant="outline">{fe.root_failure_type}</Badge></div>
                       <div className="mt-1 text-muted-foreground">{fe.root_failure_subtype} · turn {fe.root_failure_turn}</div>
+                      <div className="mt-1 text-[10px] text-blue-600">Click to view full details →</div>
                     </div>
                   ))}
                   {!isAdmin && !locked && (
@@ -1007,6 +1009,7 @@ function CallWorkspace({ callId, jobId, isAdmin, onBack, onNext }) {
         try { const { failure_event } = await api(`/evaluations/${evaluation.id}/failure-event`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); setFailureEvents([...failureEvents, failure_event]); setEvaluation({ ...evaluation, failure_events_complete: true }); setShowFailure(false); toast.success('Failure logged'); }
         catch (e) { toast.error(e.message); }
       }} />
+      <FailureDetailDialog failure={viewFailure} onOpenChange={(v) => !v && setViewFailure(null)} />
     </div>
   );
 }
@@ -1036,6 +1039,47 @@ function HumanMetricRow({ metric, answer, disabled, onChange, isAdmin, locked, o
         </div>
       )}
     </div>
+  );
+}
+
+function DetailRow({ label, value }) {
+  return (
+    <div className="space-y-0.5">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="text-sm font-medium">{value === '' || value === null || value === undefined || value === false ? <span className="text-muted-foreground font-normal">—</span> : String(value)}</div>
+    </div>
+  );
+}
+
+function FailureDetailDialog({ failure, onOpenChange }) {
+  if (!failure) return <Dialog open={false} onOpenChange={onOpenChange}><DialogContent /></Dialog>;
+  const f = failure;
+  return (
+    <Dialog open={!!failure} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl max-h-[85vh] overflow-auto">
+        <DialogHeader>
+          <DialogTitle className="font-mono text-base">{f.failure_event_id}</DialogTitle>
+          <DialogDescription>Everything the evaluator filled in for this failure event.</DialogDescription>
+        </DialogHeader>
+        <div className="grid grid-cols-2 gap-4">
+          <DetailRow label="Root failure type" value={f.root_failure_type} />
+          <DetailRow label="Subtype" value={f.root_failure_subtype} />
+          <DetailRow label="Root failure turn" value={f.root_failure_turn} />
+          <DetailRow label="Cascade depth" value={f.cascade_depth} />
+          <DetailRow label="Cascade turn IDs" value={f.cascade_turn_ids} />
+          <DetailRow label="Caused by caller?" value={f.caller_triggered ? 'Yes' : 'No'} />
+          <DetailRow label="Did the agent try to fix it?" value={f.recovery_attempted ? 'Yes' : 'No'} />
+          <DetailRow label="Recovery type" value={f.recovery_type} />
+          <DetailRow label="Did the fix work?" value={f.recovery_outcome} />
+          <DetailRow label="Did the caller notice?" value={f.failure_surfaced_to_caller ? 'Yes' : 'No'} />
+          <DetailRow label="Caller sentiment shift" value={f.caller_sentiment_shift} />
+          <DetailRow label="Gap or Violation?" value={f.policy_gap_or_violation} />
+          <DetailRow label="Annotator confidence" value={f.annotator_confidence} />
+          <div className="col-span-2"><DetailRow label="Vertical context / notes" value={f.vertical_context} /></div>
+        </div>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
