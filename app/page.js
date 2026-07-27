@@ -14,7 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Progress } from '@/components/ui/progress';
 import { toast } from 'sonner';
-import { Loader2, Upload, LogOut, Check, X, ChevronRight, Users, LayoutDashboard, ListChecks, Headphones, FileAudio, Sparkles, ArrowLeft, Plus, ShieldCheck, Trash2, Info, Share2 } from 'lucide-react';
+import { Loader2, Upload, LogOut, Check, X, ChevronRight, Users, LayoutDashboard, ListChecks, Headphones, FileAudio, Sparkles, ArrowLeft, Plus, ShieldCheck, Trash2, Info, Share2, Download } from 'lucide-react';
 
 // Whether the AI review tab and Industry Metrics show is now decided per-campaign
 // (campaign.needs_ai_review / campaign.needs_industry_review), set at upload time.
@@ -395,7 +395,10 @@ function AdminCampaignDetail({ campaignId, onBack, onOpenCall }) {
           </div>
           {campaign.jtbd_summary && <div className="mt-2 text-sm bg-blue-50 border border-blue-100 text-blue-900 rounded-md p-3 max-w-2xl"><Sparkles className="w-3.5 h-3.5 inline mr-1.5" />{campaign.jtbd_summary}</div>}
         </div>
-        <Button disabled={selected.size === 0} onClick={() => setAssignOpen(true)}><Users className="w-4 h-4 mr-2" />Assign selected ({selected.size})</Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => window.open(`/api/campaigns/${campaignId}/export`, '_blank')}><Download className="w-4 h-4 mr-2" />Export to Excel</Button>
+          <Button disabled={selected.size === 0} onClick={() => setAssignOpen(true)}><Users className="w-4 h-4 mr-2" />Assign selected ({selected.size})</Button>
+        </div>
       </div>
 
       <Card>
