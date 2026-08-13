@@ -598,6 +598,7 @@ function EvaluatorsList({ onBack, onSwitch }) {
                 <th className="text-left p-3">Email</th>
                 <th className="text-left p-3">Role</th>
                 <th className="text-left p-3">Calls locked</th>
+                <th className="text-left p-3">Call minutes</th>
                 <th className="text-left p-3">Accuracy</th>
                 <th className="p-3"></th>
               </tr>
@@ -619,6 +620,7 @@ function EvaluatorsList({ onBack, onSwitch }) {
                       </Select>
                     </td>
                     <td className="p-3">{u.role === 'evaluator' ? (s?.calls_evaluated ?? 0) : <span className="text-muted-foreground">—</span>}</td>
+                    <td className="p-3">{u.role === 'evaluator' ? (s?.minutes_evaluated ?? 0) : <span className="text-muted-foreground">—</span>}</td>
                     <td className="p-3">
                       {u.role === 'evaluator' ? (
                         s?.accuracy !== null && s?.accuracy !== undefined
@@ -634,7 +636,7 @@ function EvaluatorsList({ onBack, onSwitch }) {
                   </tr>
                 );
               })}
-              {users.length === 0 && <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">No users yet.</td></tr>}
+              {users.length === 0 && <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">No users yet.</td></tr>}
             </tbody>
           </table>
         </CardContent>
