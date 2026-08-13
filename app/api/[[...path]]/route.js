@@ -39,6 +39,62 @@ function requireAdmin(user) {
   return null;
 }
 
+const AUDIO_EXT_MIME = {
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'audio/mp4',
+  '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.flac': 'audio/flac',
+};
+
+// Reads the actual audio file's real duration (not an approximation) via its
+// format headers — works across mp3/wav/mp4/m4a/aac/ogg/flac, no native binaries needed.
+async function getAudioDurationSec(buffer, mimeType) {
+  try {
+    const { parseBuffer } = await import('music-metadata');
+    const metadata = await parseBuffer(buffer, mimeType);
+    const dur = metadata?.format?.duration;
+    return dur && dur > 0 ? Math.round(dur) : null;
+  } catch (e) {
+    console.error('audio duration parse failed', e);
+    return null;
+  }
+}
+
+// Fallback only: if audio parsing fails for some reason, approximate from transcript
+// timestamps like "@2026-05-10 12:07:54 assistant: ..." (last minus first).
+function computeDurationSec(transcript) {
+  if (!transcript) return null;
+  const matches = [...transcript.matchAll(/@(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})/g)];
+  if (matches.length < 2) return null;
+  const times = matches.map(m => new Date(m[1].replace(' ', 'T')).getTime()).filter(t => !isNaN(t));
+  if (times.length < 2) return null;
+  const dur = Math.round((Math.max(...times) - Math.min(...times)) / 1000);
+  return dur > 0 ? dur : null;
+}
+
+// Backfills duration_sec for calls created before this feature existed. Tries the
+// real audio file first, falls back to the transcript-timestamp approximation.
+async function backfillDurationSec(db, call) {
+  if (call.duration_sec != null) return call.duration_sec;
+  let dur = null;
+  if (call.audio_url) {
+    try {
+      const r = await fetch(call.audio_url);
+      if (r.ok) {
+        const buf = Buffer.from(await r.arrayBuffer());
+        const extMatch = call.audio_url.match(/\.([a-z0-9]+)(?:\?|$)/i);
+        const mime = extMatch ? AUDIO_EXT_MIME['.' + extMatch[1].toLowerCase()] : null;
+        dur = await getAudioDurationSec(buf, mime || 'audio/mpeg');
+      }
+    } catch (e) { console.error('backfill audio fetch failed', e); }
+  }
+  if (dur == null && call.transcript_url) {
+    const transcript = await fetchText(call.transcript_url).catch(() => '');
+    dur = computeDurationSec(transcript);
+  }
+  if (dur != null) await db.collection('calls').updateOne({ id: call.id }, { $set: { duration_sec: dur } });
+  return dur;
+}
+
+
 async function runAILabeling(callId) {
   const db = await getDb();
   try {
@@ -55,6 +111,9 @@ async function runAILabeling(callId) {
       await db.collection('calls').updateOne({ id: callId }, { $set: { upload_status: 'error', error: 'transcript fetch failed' } });
       return;
     }
+    // duration_sec is normally set at upload time from the real audio file (see POST
+    // /campaigns) — only fall back to the transcript approximation if that's missing.
+    const duration_sec = call.duration_sec != null ? call.duration_sec : computeDurationSec(transcript);
     const prompt = buildLabelingPrompt(campaign.agent_prompt || '', transcript);
     const { json: labels, text } = await callClaude({
       system: 'You are evaluating a voice agent call transcript against a set of metrics. Return ONLY a JSON object with no preamble.',
@@ -62,7 +121,7 @@ async function runAILabeling(callId) {
       maxTokens: 3000,
     });
     if (!labels) {
-      await db.collection('calls').updateOne({ id: callId }, { $set: { upload_status: 'error', error: 'label parse fail', raw: (text || '').slice(0, 500) } });
+      await db.collection('calls').updateOne({ id: callId }, { $set: { upload_status: 'error', error: 'label parse fail', raw: (text || '').slice(0, 500), duration_sec } });
       return;
     }
     const now = new Date();
@@ -78,7 +137,7 @@ async function runAILabeling(callId) {
       created_at: now,
     }));
     await db.collection('ailabels').insertMany(ailabels);
-    await db.collection('calls').updateOne({ id: callId }, { $set: { upload_status: 'ready', labeled_at: now } });
+    await db.collection('calls').updateOne({ id: callId }, { $set: { upload_status: 'ready', labeled_at: now, duration_sec } });
   } catch (e) {
     console.error('AI labeling error for', callId, e);
     await db.collection('calls').updateOne({ id: callId }, { $set: { upload_status: 'error', error: String(e).slice(0, 500) } });
@@ -166,8 +225,18 @@ export async function GET(request) {
         const humans = await db.collection('humananswers').find({ evaluator_id: e.id, review_verdict: { $ne: null } }).toArray();
         const items = [...ai.map(a => a.qa_verdict), ...humans.map(h => h.review_verdict)].filter(Boolean);
         const correct = items.filter(v => v === 'correct').length;
-        const evalsCount = await db.collection('evaluations').countDocuments({ evaluator_id: e.id, status: 'locked' });
-        results.push({ id: e.id, name: e.name, email: e.email, status: e.status, calls_evaluated: evalsCount, accuracy: items.length ? Math.round((correct / items.length) * 100) : null, qa_count: items.length });
+        const lockedEvals = await db.collection('evaluations').find({ evaluator_id: e.id, status: 'locked' }).toArray();
+        // Total minutes of call audio this evaluator has completed (locked calls only).
+        // duration_sec is set automatically at upload time from the real audio file; for
+        // calls uploaded before this existed, backfill it here once and cache it.
+        let totalSec = 0;
+        for (const lev of lockedEvals) {
+          const call = await db.collection('calls').findOne({ id: lev.call_id });
+          if (!call) continue;
+          const dur = await backfillDurationSec(db, call);
+          totalSec += dur || 0;
+        }
+        results.push({ id: e.id, name: e.name, email: e.email, status: e.status, calls_evaluated: lockedEvals.length, accuracy: items.length ? Math.round((correct / items.length) * 100) : null, qa_count: items.length, minutes_evaluated: Math.round(totalSec / 60) });
       }
       return json({ evaluators: results });
     }
@@ -620,10 +689,6 @@ export async function POST(request) {
       const archive = new unzipper(zipBuf);
       const entries = archive.getEntries();
 
-      const AUDIO_EXT_MIME = {
-        '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'audio/mp4',
-        '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.flac': 'audio/flac',
-      };
       const callMap = {};
       for (const entry of entries) {
         if (entry.isDirectory) continue;
@@ -647,14 +712,17 @@ export async function POST(request) {
         const callId = uuidv4();
         const audioFname = files.audio.entryName.toLowerCase();
         const audioExt = Object.keys(AUDIO_EXT_MIME).find(e => audioFname.endsWith(e)) || '.mp3';
+        const audioMime = AUDIO_EXT_MIME[audioExt] || 'audio/mpeg';
         // In-memory extraction to Buffer, then upload straight to Vercel Blob.
         const audioBuf = files.audio.getData();
         const transBuf = files.transcript.getData();
+        // Read the real duration straight from the in-memory audio buffer — no extra fetch needed.
+        const duration_sec = await getAudioDurationSec(audioBuf, audioMime);
         const audioKey = `campaigns/${campaign.id}/${callId}${audioExt}`;
         const transKey = `campaigns/${campaign.id}/${callId}.txt`;
-        const audio_url = await uploadBuffer(audioKey, audioBuf, AUDIO_EXT_MIME[audioExt] || 'audio/mpeg');
+        const audio_url = await uploadBuffer(audioKey, audioBuf, audioMime);
         const transcript_url = await uploadBuffer(transKey, transBuf, 'text/plain; charset=utf-8');
-        const call = { id: callId, campaign_id: campaign.id, external_id: folder, audio_url, transcript_url, upload_status: 'pending', created_at: new Date() };
+        const call = { id: callId, campaign_id: campaign.id, external_id: folder, audio_url, transcript_url, upload_status: 'pending', duration_sec, created_at: new Date() };
         await db.collection('calls').insertOne(call);
         createdCalls.push(callId);
       }
